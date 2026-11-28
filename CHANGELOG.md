@@ -47,6 +47,12 @@ release is a tag with that number.
    suite collects 30 fewer tests because `test_updater`'s real-compilation cases are defined
    only when the engine is importable - which is exactly why the job prints which optional
    engines the suite can see before it runs.
+   The first CI did not go green in one go and the trail is in this changelog on purpose:
+   runs #17-#19 failed, each failure naming the next bug (five in the suite and the
+   benchmark tool, one in the shipped GUI - the short-path migration above), and run #20
+   of 2026-11-28 was the first fully green pass of all eleven jobs: the two floor images,
+   six matrix legs, lint + bandit + the coverage gate measured on the runner (77.3 % total,
+   91.0 % engines, 80.7 % scanner), the benchmark and the repository self-scan.
 - **Development, CI and measurement** (TZ v2 Sprint 4). Nothing in this entry changes what
    the tools do: no command-line flag, report format, exit code, GUI setting or quarantine
    behaviour is touched, and a default scan is byte-for-byte the run it was before.
