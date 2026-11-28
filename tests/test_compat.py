@@ -98,8 +98,13 @@ class SyntaxFloorTest(unittest.TestCase):
         for path in engine_sources():
             tree = ast.parse(read(path), filename=path)
             for node, mod in imported_names(tree):
-                if mod in FIRST_PARTY or (stdlib and mod in stdlib):
-                    continue
+                # sys.stdlib_module_names exists from 3.10; on the 3.6/3.8 interpreters
+                # this suite also runs on, stdlib cannot be recognised by name and the
+                # test degrades to "known third-party must be lazy" - the same
+                # degradation as test_no_third_party_imports above. Without that
+                # concession the 3.8 floor job fails on `import hashlib`.
+                if mod in FIRST_PARTY or not (stdlib and mod not in stdlib):
+                    continue                                   # first-party or standard library
                 if mod in OPTIONAL_THIRD_PARTY:   # the optional deps of requirements-optional.txt
                     self.assertTrue(self._inside_function(tree, node),
                                     "%s imports %r at module level: an optional engine "

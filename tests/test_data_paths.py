@@ -214,7 +214,17 @@ class GuiMigrationTest(unittest.TestCase):
             self.assertFalse(os.path.exists(legacy_wl), "the old place must be empty")
             self.assertTrue(os.path.isdir(os.path.join(data, "joomla-baselines", "Joomla_3.10.12")))
             self.assertFalse(os.path.isdir(os.path.join(tools, "joomla-baselines")))
-            settings = gui.settings()
+            settings = None
+            # moving the files and rewriting the settings are separate steps of the
+            # GUI's startup, and a runner rewrites slower than a workstation: waiting
+            # for the whitelist above does not promise the settings have followed yet
+            deadline = time.time() + 30
+            while time.time() < deadline:
+                settings = gui.settings()
+                if (".scan_backdoors" in settings["whitelist_path"]
+                        and ".scan_backdoors" in settings["baseline_dir"]):
+                    break
+                time.sleep(0.3)
             self.assertEqual(os.path.normpath(settings["whitelist_path"]),
                              os.path.normpath(os.path.join(data, "whitelist.txt")))
             self.assertEqual(os.path.normpath(settings["baseline_dir"]),
@@ -239,7 +249,10 @@ class GuiMigrationTest(unittest.TestCase):
                 gui.stop()
         data = os.path.join(home, ".scan_backdoors")
         self.assertTrue(os.path.isfile(os.path.join(data, "whitelist.txt")))
-        self.assertEqual(os.listdir(os.path.join(data)), sorted(
+        # os.listdir returns creation-ish order on ext4 and alphabetical on NTFS,
+        # so both sides are sorted: this assertion is about *nothing extra appeared*,
+        # not about the order a filesystem happens to report names in
+        self.assertEqual(sorted(os.listdir(os.path.join(data))), sorted(
             ["whitelist.txt", "joomla-baselines"]), "the second run must not duplicate anything")
 
 

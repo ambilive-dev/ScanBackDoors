@@ -13,6 +13,7 @@ import http.server
 import json
 import os
 import re
+import socketserver
 import sys
 import threading
 import time
@@ -99,8 +100,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-class FakeAI(http.server.ThreadingHTTPServer):
-    """One request per suspicious file, on 127.0.0.1 only."""
+class FakeAI(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    """One request per suspicious file, on 127.0.0.1 only. Written out as the mixin
+    plus HTTPServer because that is exactly what http.server.ThreadingHTTPServer is
+    - and that name only exists from 3.7, while this suite also runs on the 3.6
+    floor image."""
+
+    daemon_threads = True    # what ThreadingHTTPServer sets; without it a stuck
+                             # handler thread would outlive the test
 
     def __init__(self, verdict=real_verdict):
         super().__init__(("127.0.0.1", 0), _Handler)

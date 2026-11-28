@@ -433,6 +433,10 @@ def main(argv=None):
     if not os.path.isfile(SCANNER):
         print("cannot find %s - run this from a checkout" % SCANNER)
         return 1
+    if args.yara_rules:
+        # every scan runs with the scratch folder as its cwd, so a path the operator
+        # typed relative to *their* shell must be resolved here, before that matters
+        args.yara_rules = os.path.abspath(args.yara_rules)
     args.scratch = tempfile.mkdtemp(prefix="sbd-bench-")
 
     try:

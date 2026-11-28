@@ -48,12 +48,17 @@ VERSION = BUNDLE["VERSION"]
 
 
 def git(args):
-    """git in the repository, or None when the tests run outside a checkout."""
+    """git in the repository, or None when the tests run outside a checkout - which
+    includes the python:3.x-slim containers of the floor jobs, where there is a .git
+    folder (the checkout is mounted in) but no git binary to ask it anything."""
     if not os.path.isdir(os.path.join(h.REPO, ".git")):
         return None
-    proc = subprocess.Popen(["git", "-C", h.REPO] + args, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, universal_newlines=True,
-                            encoding="utf-8", errors="replace")
+    try:
+        proc = subprocess.Popen(["git", "-C", h.REPO] + args, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, universal_newlines=True,
+                                encoding="utf-8", errors="replace")
+    except OSError:
+        return None                                          # no git on PATH
     out = proc.communicate()[0]
     return out if proc.returncode == 0 else None
 
@@ -225,6 +230,8 @@ class PublishedTreeTest(unittest.TestCase):
 
     def test_gitignore_covers_what_the_tools_write(self):
         """Reports, quarantines and the GUI's whitelist must never be committable."""
+        if git(["rev-parse", "HEAD"]) is None:
+            self.skipTest("this one asks git itself, so it needs a checkout and a git binary")
         checks = ["report-data.csv", "cleanup-report.csv", "src/whitelist.txt",
                   "site/_quarantine_site/2026/x.php", "configuration.php.modified",
                   "__pycache__/scan_backdoors.pyc", ".scan_backdoors_gui.json",

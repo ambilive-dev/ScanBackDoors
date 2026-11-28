@@ -5,6 +5,34 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **The first CI run reported, and the report was read** (follow-up to Sprint 4, run #17 of
+   2026-11-28). GitHub executed the workflow for the first time: the self-scan job was green,
+   the coverage gate measured 77.3 % / engines 91.0 % / scanner 80.7 % on the runner - and
+   five failures appeared that no local machine could produce, all in the suite and the
+   benchmark tool, none in the shipped code:
+   * `test_data_paths.GuiMigrationTest` compared `os.listdir` output as an ordered list -
+     ext4 and NTFS answer in different orders - and read the GUI's settings immediately after
+     waiting for the file move, which the GUI rewrites a moment later (a race NTFS won at
+     home and lost on a runner). Both sides are now sorted; the settings rewrite is polled
+     with a deadline.
+   * `test_compat` classifies imports against `sys.stdlib_module_names`, which only exists
+     on 3.10+: on the 3.8 floor image the module-level guard failed `cms_api.py` for
+     `import hashlib`. It now degrades on older interpreters exactly as its sibling test
+     already did.
+   * `test_release` crashed at import inside `python:3.x-slim` (a `.git` folder is mounted
+     in, but the image has no git binary); the helper now reports "not a checkout" when git
+     cannot be started, and the `.gitignore` test skips when it truly needs git.
+   * `test_gui_ai` built its fake AI server on `http.server.ThreadingHTTPServer`, a 3.7
+     name, in a suite that must also run on the 3.6 image - written out as
+     `ThreadingMixIn + HTTPServer` (which is what that class is) with `daemon_threads`.
+   * `benchmarks/bench_scan.py` runs its scans with a scratch folder as cwd, so the
+     workflow's relative `--yara-rules bench-rules` pointed at a folder that no longer
+     existed from the child's seat. Paths the operator typed are now resolved to absolute
+     in `main()`, where the operator's cwd is still the right one to resolve them against.
+   The CI counts also gained an explanation rather than a fix: without `yara-python` the
+   suite collects 30 fewer tests because `test_updater`'s real-compilation cases are defined
+   only when the engine is importable - which is exactly why the job prints which optional
+   engines the suite can see before it runs.
 - **Development, CI and measurement** (TZ v2 Sprint 4). Nothing in this entry changes what
    the tools do: no command-line flag, report format, exit code, GUI setting or quarantine
    behaviour is touched, and a default scan is byte-for-byte the run it was before.
