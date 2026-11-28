@@ -1356,16 +1356,23 @@ class App(object):
             if not value:
                 continue
             try:
-                value_abs = os.path.abspath(os.path.expanduser(value))
+                # compare places, not spellings. os.path.abspath() keeps a path the
+                # way it was typed - including a Windows 8.3 short component, where
+                # the profile folder name comes back as a RUNNER~1-style token
+                # (GitHub's Windows runners hand out TEMP exactly that way) - while
+                # Path.resolve() expands it to the real name. The two spellings are
+                # the same folder yet never match as strings, and tools here comes
+                # from a resolved path: the old string comparison moved the files
+                # and silently left the settings behind on exactly such machines.
+                value_real = Path(value).expanduser().resolve()
             except (OSError, ValueError):
                 continue
             for old, new in moved:
-                if os.path.normcase(value_abs) == os.path.normcase(old):
-                    self.settings[key] = new
-                elif value_abs.startswith(old + os.sep):
-                    self.settings[key] = new + value_abs[len(old):]
-                else:
+                try:
+                    rel = value_real.relative_to(Path(old))
+                except ValueError:
                     continue
+                self.settings[key] = str(Path(new) / rel)
                 changed = True
                 break
         if changed:

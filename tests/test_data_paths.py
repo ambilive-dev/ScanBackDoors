@@ -248,10 +248,17 @@ class GuiMigrationTest(unittest.TestCase):
                        os.path.normcase(os.path.abspath(data)),
                        os.path.normcase(str(Path(data).resolve())),
                        gui.log()[-1500:]))
-            self.assertEqual(os.path.normpath(settings["whitelist_path"]),
-                             os.path.normpath(os.path.join(data, "whitelist.txt")))
-            self.assertEqual(os.path.normpath(settings["baseline_dir"]),
-                             os.path.normpath(os.path.join(data, "joomla-baselines", "Joomla_3.10.12")))
+            # places, not spellings: a machine may hand out the profile folder in
+            # Windows' 8.3 short form - GitHub's Windows runners do exactly that to
+            # TEMP, so the fixture root is spelled with a RUNNER~1-style token there
+            # - while the GUI legitimately answers back with the resolved spelling
+            # of the very same folders
+            for key, target in (("whitelist_path", os.path.join(data, "whitelist.txt")),
+                                ("baseline_dir",
+                                 os.path.join(data, "joomla-baselines", "Joomla_3.10.12"))):
+                self.assertEqual(os.path.normcase(os.path.realpath(settings[key])),
+                                 os.path.normcase(os.path.realpath(target)),
+                                 "%s must point at the moved data" % key)
         finally:
             gui.stop()
         saved = os.path.join(home, ".scan_backdoors_gui.json")

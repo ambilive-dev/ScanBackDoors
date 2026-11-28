@@ -5,16 +5,30 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **GUI: the legacy data migration now follows the settings even when the machine spells
+   paths in Windows' short form.** On startup the browser GUI moves what older versions
+   left next to the scanner (`whitelist.txt`, `joomla-baselines`) into the data folder and
+   re-points `whitelist_path`/`baseline_dir` at the new place. The re-pointing compared
+   strings: the settings value was run through `os.path.abspath`, which keeps a path exactly
+   as it was typed - short 8.3 token for the profile folder and all (GitHub's Windows
+   runners spell TEMP that way) - while the moved-from
+   folder had been computed with `Path.resolve()`, which expands the short form. On such a
+   machine the files moved and the settings were left pointing at paths that no longer
+   exist: the whitelist and the baseline quietly stopped applying. Both sides of the
+   comparison are resolved now, and a `relative_to` replaces the string prefix test. This
+   was the first CI failure that was a bug in the shipped code rather than in the suite -
+   and the third run's failure message, carrying the served settings and both path
+   spellings side by side, is what named it.
 - **The first CI run reported, and the report was read** (follow-up to Sprint 4, run #17 of
    2026-11-28). GitHub executed the workflow for the first time: the self-scan job was green,
    the coverage gate measured 77.3 % / engines 91.0 % / scanner 80.7 % on the runner - and
    five failures appeared that no local machine could produce, all in the suite and the
    benchmark tool, none in the shipped code:
    * `test_data_paths.GuiMigrationTest` compared `os.listdir` output as an ordered list -
-     ext4 and NTFS answer in different orders - and read the GUI's settings immediately after
-     waiting for the file move, which the GUI rewrites a moment later (a race NTFS won at
-     home and lost on a runner). Both sides are now sorted; the settings rewrite is polled
-     with a deadline.
+     ext4 and NTFS answer in different orders; both sides are sorted now. The same test's
+     settings assertion looked like a race and was first treated as one (poll with a
+     deadline) - the third run proved it was never timing but the short-path bug described
+     above, which only a Windows runner's environment exposes.
    * `test_compat` classifies imports against `sys.stdlib_module_names`, which only exists
      on 3.10+: on the 3.8 floor image the module-level guard failed `cms_api.py` for
      `import hashlib`. It now degrades on older interpreters exactly as its sibling test
