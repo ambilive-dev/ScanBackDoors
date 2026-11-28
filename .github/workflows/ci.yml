@@ -94,6 +94,19 @@ jobs:
         run: >
           python -c "import importlib.util;
           print('yara-python visible to the tests:', bool(importlib.util.find_spec('yara')))"
+      # The planted samples are inert synthetic files, but Windows Defender on a runner
+      # may quarantine them between the moment a test writes one and the moment the tool
+      # reads it. Ask the antivirus to leave the fixtures folder alone; when the
+      # exclusion cannot be added the suite still runs (the tests that lose samples to
+      # the antivirus skip with a hint rather than fail) - but it should not have to.
+      - name: Exclude the fixtures folder from antivirus
+        if: runner.os == 'Windows'
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $root = Join-Path $env:TEMP "sbd-fixtures"
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          Add-MpPreference -ExclusionPath $root
       - name: Run the whole suite
         run: python -m unittest discover -s tests -p "test_*.py" -v
 

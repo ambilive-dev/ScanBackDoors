@@ -214,17 +214,40 @@ class GuiMigrationTest(unittest.TestCase):
             self.assertFalse(os.path.exists(legacy_wl), "the old place must be empty")
             self.assertTrue(os.path.isdir(os.path.join(data, "joomla-baselines", "Joomla_3.10.12")))
             self.assertFalse(os.path.isdir(os.path.join(tools, "joomla-baselines")))
-            settings = None
-            # moving the files and rewriting the settings are separate steps of the
-            # GUI's startup, and a runner rewrites slower than a workstation: waiting
-            # for the whitelist above does not promise the settings have followed yet
-            deadline = time.time() + 30
+            # settings are served from the GUI's memory, and the GUI migrates before
+            # it starts serving: by the time /api/ping answered, the follow already
+            # happened or it never will. The short poll only absorbs an HTTP hiccup;
+            # when it runs out, the failure text has to carry the evidence, because
+            # the one place this fails (GitHub's Windows runners) shows nothing else
+            settings = gui.settings()
+            deadline = time.time() + 10
             while time.time() < deadline:
-                settings = gui.settings()
                 if (".scan_backdoors" in settings["whitelist_path"]
                         and ".scan_backdoors" in settings["baseline_dir"]):
                     break
                 time.sleep(0.3)
+                settings = gui.settings()
+            else:
+                from pathlib import Path
+                try:
+                    with open(os.path.join(home, ".scan_backdoors_gui.json"),
+                              encoding="utf-8") as f:
+                        on_disk = f.read()
+                except OSError as exc:
+                    on_disk = "<unreadable: %s>" % exc
+                self.fail(
+                    "the settings never followed the moved files.\n"
+                    "served: %r\nsettings file: %s\ndata folder: %r\ntools folder: %r\n"
+                    "abspath(tools)=%r resolve(tools)=%r\n"
+                    "abspath(data)=%r resolve(data)=%r\nGUI log tail:\n%s"
+                    % (settings, on_disk,
+                       sorted(os.listdir(data)) if os.path.isdir(data) else "<gone>",
+                       sorted(os.listdir(tools)) if os.path.isdir(tools) else "<gone>",
+                       os.path.normcase(os.path.abspath(tools)),
+                       os.path.normcase(str(Path(tools).resolve())),
+                       os.path.normcase(os.path.abspath(data)),
+                       os.path.normcase(str(Path(data).resolve())),
+                       gui.log()[-1500:]))
             self.assertEqual(os.path.normpath(settings["whitelist_path"]),
                              os.path.normpath(os.path.join(data, "whitelist.txt")))
             self.assertEqual(os.path.normpath(settings["baseline_dir"]),
