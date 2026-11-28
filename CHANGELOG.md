@@ -5,6 +5,16 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **SARIF reports are now actually SARIF.** `--sarif` documented itself as SARIF 2.1.0
+   while two of the properties it wrote do not exist in that format: a run announced its
+   scanned folder as an `originalUriBaseInfos` list instead of the `originalUriBaseIds`
+   mapping, and each `artifact` carried `uri`/`uriBaseId` directly rather than inside its
+   `location`. GitHub's code-scanning ingest was the first validator to read the file and
+   said so, precisely, when the upload step (below) ran for the first time. The emitted
+   document now validates against the Oasis JSON schema - checked locally against two
+   sample reports, one clean and one planted with findings - and the report tests assert
+   the contract the validator enforces: a base declared in the mapping for every
+   `uriBaseId` a location or artifact references.
 - **CI: the self-scan's code report now reaches the repository's Security tab.** The
    code gate's SARIF is uploaded by `github/codeql-action/upload-sarif` (commit-pinned,
    category `scan-backdoors-self-scan`); `security-events: write` belongs to the self-scan

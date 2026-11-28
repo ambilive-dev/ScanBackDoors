@@ -8,10 +8,12 @@ process; the .sarif file is read back and checked with the json module only.
 
 import json
 import os
+import sys
 import unittest
 
-import harness as H
-import fixtures_sites as fx
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness as H  # noqa: E402
+import fixtures_sites as fx  # noqa: E402
 
 LEVEL = {"[CRITICAL]": "error", "[OBFUSCATED]": "warning", "[WARNING]": "note"}
 
@@ -44,7 +46,17 @@ class SarifTest(unittest.TestCase):
         rules = {r["id"]: r for r in driver["rules"]}
         results = run["results"]
         self.assertTrue(results, "the planted site produced no SARIF results")
-        art = {a["uri"] for a in run["artifacts"]}
+        art = {a["location"]["uri"] for a in run["artifacts"]}
+        # every location names its base by uriBaseId, and the run must declare
+        # exactly those ids in originalUriBaseIds: GitHub's code-scanning ingest
+        # rejects the document when the mapping is missing, misnamed, or not keyed
+        # the way the references point at it (its validator caught the old shape -
+        # a bare uri on the artifact and a foreign "originalUriBaseInfos" list)
+        bases = run.get("originalUriBaseIds", {})
+        self.assertTrue(bases, "the scanned folder must be announced in originalUriBaseIds")
+        for a in run["artifacts"]:
+            self.assertIn(a["location"].get("uriBaseId"), bases,
+                          "artifact names a uriBaseId the run never declared")
 
         # The SARIF and JSON reports are written from the same in-memory results
         # in the same order, so the findings must line up one-to-one.

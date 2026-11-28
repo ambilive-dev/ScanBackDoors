@@ -107,6 +107,11 @@ SEV_OBF = "[OBFUSCATED]"
 SEV_WARN = "[WARNING]"
 SEV_RANK = {SEV_CRIT: 0, SEV_OBF: 1, SEV_WARN: 2}
 SEV_SARIF = {SEV_CRIT: "error", SEV_OBF: "warning", SEV_WARN: "note"}
+# the id under which the scanned folder is announced in run.originalUriBaseIds; every
+# artifact and location refers to it instead of carrying an absolute path. GitHub's
+# code-scanning ingest validates the run object against the SARIF schema and rejects
+# anything else living there (run #22 learned what an invented name costs).
+URI_BASE = "SRCROOT"
 # a CVE has no severity token, so it needs its own mapping to the SARIF levels
 CVE_SARIF_LEVEL = {"critical": "error", "high": "error", "medium": "warning",
                    "low": "note", "none": "none", "unknown": "note"}
@@ -1371,13 +1376,16 @@ def write_sarif(path, results, stats, audit=None):
     """
     rules, artifacts, sarif_results = {}, [], []
     for r in results:
-        artifacts.append({"uri": r["path"], "uriBaseId": "%SRCROOT%", "length": r["size"]})
+        # an artifact's place in the tree lives in its location object - a bare
+        # uri on the artifact itself is not a property the SARIF schema knows
+        artifacts.append({"location": {"uri": r["path"], "uriBaseId": URI_BASE},
+                          "length": r["size"]})
         for sev, line, label, snip, _w in r["hits"]:
             if label not in rules:
                 rules[label] = {"id": label, "name": label,
                                 "shortDescription": {"text": label},
                                 "defaultConfiguration": {"level": SEV_SARIF[sev]}}
-            location = {"artifactLocation": {"uri": r["path"], "uriBaseId": "%SRCROOT%"}}
+            location = {"artifactLocation": {"uri": r["path"], "uriBaseId": URI_BASE}}
             if line:
                 location["region"] = {"startLine": line, "endLine": line}
             message = label + ((" - %s" % snip) if snip else "")
@@ -1400,19 +1408,24 @@ def write_sarif(path, results, stats, audit=None):
         entry = {"ruleId": rule_id, "level": level, "message": {"text": message}}
         if row.get("path"):
             entry["locations"] = [{"physicalLocation": {
-                "artifactLocation": {"uri": row["path"], "uriBaseId": "%SRCROOT%"}}}]
+                "artifactLocation": {"uri": row["path"], "uriBaseId": URI_BASE}}}]
         sarif_results.append(entry)
     root = uri_of(stats.get("Scanned folder"))
+    run = {"tool": {"driver": {"name": "ScanBackDoors", "version": VERSION,
+                               "rules": [rules[k] for k in rules]}},
+           "artifacts": artifacts,
+           "results": sarif_results}
+    if root:
+        # SARIF 2.1.0 spells this run.originalUriBaseIds, an object keyed by exactly
+        # the ids the artifacts and locations reference - not a list, not any other
+        # name: the schema forbids unknown properties on the run object. The base is
+        # a folder, so its uri gets the trailing slash a folder base is expected to
+        # carry ("every relative artifact uri hangs off it").
+        run["originalUriBaseIds"] = {URI_BASE: {"uri": root.rstrip("/") + "/"}}
     doc = {
         "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
         "version": "2.1.0",
-        "runs": [{
-            "tool": {"driver": {"name": "ScanBackDoors", "version": VERSION,
-                                "rules": [rules[k] for k in rules]}},
-            "originalUriBaseInfos": [{"id": "%SRCROOT%", "uri": root}] if root else [],
-            "artifacts": artifacts,
-            "results": sarif_results,
-        }],
+        "runs": [run],
     }
     with io.open(path, "w", encoding="utf-8", errors="replace") as f:
         json.dump(doc, f, ensure_ascii=False, indent=1)
