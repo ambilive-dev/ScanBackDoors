@@ -15,16 +15,18 @@
 #   floor        - Python 3.6 and 3.8, the two oldest interpreters the project promises,
 #                  in their real images (a 3.6 job cannot be simulated by a newer one).
 #   quality      - lint, bandit, and the coverage gate over the whole process family.
-#   self-scan    - the scanner scans this repository and publishes its SARIF: the tool
-#                  that looks for backdoors must not be the one that carries one.
+#   self-scan    - the scanner scans this repository: the tool that looks for backdoors
+#                  must not be the one that carries one. The code gate's SARIF also goes
+#                  to the repository's Security tab (the one write permission here).
 #   benchmark    - a small run of benchmarks/bench_scan.py: cheap, and it fails if the
 #                  measurement harness itself breaks (it reports; it is not the budget
 #                  authority - see the comment there).
 #
-# There is deliberately no `schedule:` trigger: a scheduled workflow runs from the
-# default branch only, and GitHub disables it automatically in a public repository
-# after 60 days without activity, so a cron is a maintenance decision for the owner
-# (docs/OPEN_QUESTIONS.md), not a default to switch on and forget.
+# There is deliberately no `schedule:` trigger (docs/OPEN_QUESTIONS.md #18): a scheduled
+# workflow runs from the default branch only, and GitHub disables it automatically in a
+# public repository after 60 days without activity, so a cron is a maintenance decision
+# for the owner, not a default to switch on and forget. `workflow_dispatch` is the
+# on-demand substitute: the whole matrix, whenever anyone clicks it.
 
 name: CI
 
@@ -207,6 +209,13 @@ jobs:
     name: The scanner scans itself
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # The one job in this workflow allowed to write anything, and it writes only
+    # findings: the self-scan report into the repository's code-scanning tab. Scoped
+    # to this job (OPEN_QUESTIONS #17, owner's decision 2026-11-28) so no other job
+    # ever holds a token that could post alerts.
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -238,15 +247,17 @@ jobs:
             scan-report-full.json
             scan-report-full.sarif
           if-no-files-found: error
-      # To publish the SARIF into the repository's Security tab, uncomment this step -
-      # it needs code scanning to be enabled, and on a private repository that needs
-      # GitHub Advanced Security, so it stays the owner's decision (OPEN_QUESTIONS #17).
-      # The pin is the commit of github/codeql-action v4 verified on 2026-11-28
-      # (its upload-sarif/action.yml exists at this commit).
-      # - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
-      #   if: always()
-      #   with:
-      #     sarif_file: scan-report.sarif
+      # Findings into the Security tab: enabled by the owner on 2026-11-28 for this
+      # public repository (docs/OPEN_QUESTIONS.md #17). What is uploaded is the code
+      # gate's report - the whole-tree scan stays an artifact for a human, because its
+      # hits are documentation quoting backdoor markers, not defects to triage.
+      # The pin is github/codeql-action v4.39.5, verified on 2026-11-28 (its
+      # upload-sarif/action.yml exists at this commit).
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        if: always()
+        with:
+          sarif_file: scan-report.sarif
+          category: scan-backdoors-self-scan
 
   benchmark:
     name: Benchmark smoke test

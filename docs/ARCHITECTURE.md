@@ -192,14 +192,20 @@ came from.
   measured where its tests skipped would say nothing about it.
 * **self-scan** - the scanner over this repository. The gate is over the code; the whole
   tree is scanned a second time into the artifact, because our own changelog quotes the
-  markers the scanner hunts for and that is a report, not a failure.
+  markers the scanner hunts for and that is a report, not a failure. The code gate's SARIF
+  is also uploaded to the repository's Security tab (owner's decision, 2026-11-28); the
+  whole-tree report stays in the artifact - documentation quoting a backdoor marker is
+  not an alert to triage.
 * **benchmark** - a small `bench_scan.py` run: the harness working, not a timing authority.
 
 Actions are pinned to commit SHAs with the version in a comment; re-read them with
 `git ls-remote --tags <repo> 'refs/tags/vN^{}'` rather than trusting a blog post, since an
 *annotated* tag's own SHA is a tag object and not the commit. Images are pinned by digest
 (`docker manifest inspect`, or the registry's `Docker-Content-Digest` header - Docker Hub's
-REST API does not report one). The workflow asks for `contents: read`, uses no secret, and
-has no `schedule:` trigger: a scheduled workflow runs from the default branch only and is
+REST API does not report one). The workflow asks for `contents: read`, one job additionally
+for `security-events: write` (the SARIF upload - a token that can post findings belongs to
+the job that posts findings, to no other), and it uses no repository secret. There is no
+`schedule:` trigger: a scheduled workflow runs from the default branch only and is
 disabled automatically in a public repository after 60 days without activity, so it is a
-decision for the owner, not a default - see `docs/OPEN_QUESTIONS.md` (#17, #18, #19).
+decision for the owner, not a default; `workflow_dispatch` is the on-demand substitute.
+See `docs/OPEN_QUESTIONS.md` (#17 resolved, #18, #19).

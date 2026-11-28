@@ -71,8 +71,9 @@ About how this repository is built:
 
 - CI is pinned - actions by commit SHA, the Python 3.6/3.8 images by digest - so a moving
   tag under the pipeline is not a way in. It asks for read-only repository permissions and
-  uses no secret; publishing anything outside the build (a code-scanning upload, for
-  instance) is not enabled and is a maintainer's decision.
+  uses no repository secret; the one write permission anywhere in it is the self-scan job's
+  right to file its own findings as code-scanning alerts, scoped to that single job. No
+  other publication from CI is enabled.
 - CI runs this scanner over its own code and publishes the report. A backdoor in the tool
   that finds backdoors would be found by the tool, on every push, by an unrelated code
   path from the one that reads a customer's site.

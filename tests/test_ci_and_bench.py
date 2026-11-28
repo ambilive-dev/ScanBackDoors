@@ -111,6 +111,25 @@ class WorkflowTest(unittest.TestCase):
         self.assertRegex(self.text, r"permissions:\s*\n\s*contents:\s*read",
                          "the workflow must not get write permissions by default")
 
+    def test_the_one_write_permission_belongs_to_the_self_scan_alone(self):
+        """The Security-tab upload is the owner's decision (docs/OPEN_QUESTIONS.md #17),
+        and it is the only thing in this workflow allowed to write - held by one job,
+        beside its own contents: read, never lifted to the whole workflow."""
+        writers = [ln.strip() for ln in self.text.splitlines()
+                   if re.match(r"security-events:\s*write", ln.strip())]
+        self.assertEqual(len(writers), 1,
+                         "exactly one job may hold security-events: write, found %d"
+                         % len(writers))
+        job = self.text.split("\n  self-scan:", 1)
+        self.assertEqual(len(job), 2, "there is no self-scan job to own the write bit")
+        scoped = job[1].split("\n  benchmark:", 1)[0]
+        self.assertIn("security-events: write", scoped,
+                      "the write bit must live inside the self-scan job's permissions")
+        self.assertTrue(re.search(r"^      - uses: github/codeql-action/upload-sarif@[0-9a-f]{40}",
+                                  self.text, re.MULTILINE),
+                        "the SARIF upload must be an active pinned step, not a comment "
+                        "someone half-enables without re-reading the pin")
+
 
 class DevRequirementsTest(unittest.TestCase):
     @unittest.skipUnless(os.path.isfile(DEV_TOOLS), "no requirements-dev.txt")

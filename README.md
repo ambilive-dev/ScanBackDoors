@@ -682,10 +682,12 @@ the reference records.
 CI (`.github/workflows/ci.yml`) runs the suite on Linux and Windows across supported
 Python versions, with the optional engine both present and absent; repeats the whole
 suite on the real 3.6 and 3.8 interpreters in digest-pinned images; applies lint, bandit
-and the coverage gate; scans this repository with its own scanner and publishes the SARIF;
-and runs a small benchmark. Actions are pinned to commit SHAs, and there is no `schedule:`
-trigger — see [docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md) for why that is a decision
-rather than a default.
+and the coverage gate; scans this repository with its own scanner and files the code
+report into the repository's Security tab as code scanning alerts; and runs a small
+benchmark. Actions are pinned to commit SHAs. There is no `schedule:` trigger - the
+workflow can be started by hand from the Actions tab (`workflow_dispatch`) - see
+[docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md) for why a cron is a decision rather
+than a default.
 
 ## Why no dependencies
 

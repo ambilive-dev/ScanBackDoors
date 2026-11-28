@@ -5,6 +5,12 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **CI: the self-scan's code report now reaches the repository's Security tab.** The
+   code gate's SARIF is uploaded by `github/codeql-action/upload-sarif` (commit-pinned,
+   category `scan-backdoors-self-scan`); `security-events: write` belongs to the self-scan
+   job alone, and a meta-test keeps it to that one job. A schedule remains deliberately
+   off with `workflow_dispatch` as the named substitute - OPEN_QUESTIONS #17 and #18 are
+   recorded as decisions, not defaults.
 - **GUI: the legacy data migration now follows the settings even when the machine spells
    paths in Windows' short form.** On startup the browser GUI moves what older versions
    left next to the scanner (`whitelist.txt`, `joomla-baselines`) into the data folder and
