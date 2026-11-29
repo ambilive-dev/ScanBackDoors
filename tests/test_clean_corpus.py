@@ -81,6 +81,19 @@ class ManifestTest(unittest.TestCase):
                     corpus.load_manifest(path)
                 self.assertIn("allowlist", str(cm.exception))
 
+    def test_the_host_github_redirects_an_archive_to_is_allowed(self):
+        """github.com answers a release download with a 302 to one of its own asset hosts, and a
+        list that names the wrong one makes the corpus unreachable rather than safe: the first
+        run of the fp-corpus job on a runner died on exactly that, refusing a redirect to
+        release-assets.githubusercontent.com (CI run 46294695981, job 141445903280). Pinned so
+        that the next edit of ALLOWED_HOSTS is made against an observed redirect, not a guess."""
+        for host in ("release-assets.githubusercontent.com", "objects.githubusercontent.com"):
+            with self.subTest(host=host):
+                self.assertIn(host, corpus.ALLOWED_HOSTS)
+                path = write_manifest([entry(url="https://%s/x/Joomla.zip" % host,
+                                             sha256="a" * 64)])
+                self.assertEqual(len(corpus.load_manifest(path)), 1)
+
     def test_plain_http_is_refused(self):
         path = write_manifest([entry(url="http://downloads.wordpress.org/plugin/a.zip",
                                      sha256="a" * 64)])

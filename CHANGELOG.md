@@ -5,6 +5,19 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **The corpus gate ran on a runner for the first time, and it found a bug in this repository, not
+   in the scanner.** `tools/fetch_clean_corpus.py` listed `objects.githubusercontent.com` as the
+   host github.com redirects a release asset to — a name from documentation. The live answer for
+   the pinned Joomla archive is `release-assets.githubusercontent.com` (a maintainer's `HEAD` read
+   the `Location`; a runner met the same redirect and exited 3), so the corpus job died refusing
+   its own redirect. The host list is code and stayed code: the observed name was added, the
+   documented one kept with a comment recording that no live redirect named it that day, and the
+   rule that the *first* URL must be on the list still runs before any request — because what is
+   trusted is the pinned SHA-256, not a CDN name. While there, the three archives were checked for
+   names a case-insensitive or space-trimming filesystem would fold (3 783 / 218 / 9 826 entries,
+   zero collisions, zero names either OS would trim), so the manifest's file counts mean the same
+   thing on Linux and on Windows and the gate's "the corpus moved" refusal cannot fire on a
+   filesystem accident. Reasoning in `docs/ACCEPTANCE_TZ_v2.md` §8.8.
 - **The §7.4 hash channel exists, and it is a lookup, not a feed.** `tools/fetch_malwarebazaar.py`
    asks abuse.ch MalwareBazaar about SHA-256 digests the scanner already found: one
    `query=get_info&hash=…` POST per digest to the one allowlisted host, answers kept in

@@ -82,10 +82,21 @@ import updater                                                   # noqa: E402
 
 MANIFEST_DEFAULT = os.path.join(HERE, "clean_corpus_manifest.json")
 # Read live 2026-11-29. downloads.joomla.org is absent on purpose (its robots.txt
-# disallows the download path); objects.githubusercontent.com is where github.com
-# redirects an archive to, api.github.com is where a release digest is re-read from.
+# disallows the download path); api.github.com is where a release digest is re-read from.
+#
+# The two githubusercontent names are the release-asset hosts. The pinned Joomla archive answers
+# 302 with a Location on release-assets.githubusercontent.com - seen twice on 2026-11-29, once
+# from this machine (a HEAD, only the Location host read) and once on a GitHub runner. The runner
+# run is what proved the first version of this list wrong: it named only
+# objects.githubusercontent.com, so the corpus job exited 3 on a redirect it refused itself
+# (CI run 46294695981, job 141445903280). objects.githubusercontent.com stays listed as GitHub's
+# other asset host, but it is honest to record that no live redirect named it that day. Both
+# stay because which of its own hosts GitHub answers from is GitHub's to change, and the first
+# URL still has to be one of these hosts before a request is made: what the tool trusts is the
+# pinned SHA-256 of the archive, the allowlist is only there so a manifest edit cannot send it
+# somewhere else.
 ALLOWED_HOSTS = {"downloads.wordpress.org", "github.com", "objects.githubusercontent.com",
-                 "update.joomla.org", "api.github.com"}
+                 "release-assets.githubusercontent.com", "update.joomla.org", "api.github.com"}
 CORPUS_UA = "sbd-corpus/1.0"
 DOWNLOAD_TIMEOUT = 60
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
