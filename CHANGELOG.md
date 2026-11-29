@@ -5,6 +5,15 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **The Russian reference stopped lagging the English one, and CI now watches it.**
+   `docs/README_RU.md` had never described starting the GUI at all, so
+   `--port`, `--no-browser` and `--self-test` existed in English only, and
+   `--sarif` had been missing since the day it was added. The file gains a
+   "Графическая версия: запуск и параметры" section (fixed port 8765 and the
+   100-port fallback, exit codes 1 and 2, the excluded-range command on Windows,
+   what `--self-test` looks at) and the SARIF row in the report table. The
+   release test that asks "is every flag documented" now reads **both** files -
+   the Russian one is a reference, not a summary, and that is now enforced.
 - **Three small defects found by the acceptance review, and the tests that were
    missing around them.**
   * `csv_safe()` looked only at the first character of a cell, so ` =cmd|...` -

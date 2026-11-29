@@ -148,13 +148,20 @@ class LayoutTest(unittest.TestCase):
         self.assertIn("blank_issues_enabled: false", read(os.path.join(d, "config.yml")))
 
     def test_every_cli_flag_is_documented(self):
-        readme = read(os.path.join(h.REPO, "README.md")).replace("\\", "/")
+        """A flag has to be described in the English README *and* in the Russian one:
+        docs/README_RU.md is a reference, not a summary, and a GUI flag that only
+        exists in English is a flag a Russian-speaking user cannot find."""
+        docs = {"README.md": read(os.path.join(h.REPO, "README.md")),
+                "docs/README_RU.md": read(os.path.join(h.REPO, "docs", "README_RU.md"))}
+        docs = {name: text.replace("\\", "/") for name, text in docs.items()}
         for script in SCRIPTS:
             res = h.run(script, ["--help"], timeout=120)
             self.assertEqual(res.returncode, 0, res.out)
             flags = set(re.findall(r"--([a-z][a-z0-9-]+)", res.out)) - INTERNAL_FLAGS - {"help", "version"}
-            missing = sorted(f for f in flags if "--" + f not in readme)
-            self.assertFalse(missing, "%s: flags missing from README.md: %s" % (script, ", ".join(missing)))
+            for name, text in docs.items():
+                missing = sorted(f for f in flags if "--" + f not in text)
+                self.assertFalse(missing, "%s: flags missing from %s: %s"
+                                 % (script, name, ", ".join(missing)))
 
 
 @unittest.skipIf(git(["rev-parse", "HEAD"]) is None, "not a git checkout")
