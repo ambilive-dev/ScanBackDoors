@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The bundle has one
 version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
-## Unreleased
+## v3.4 — 2026-11-29
 - **The Russian reference stopped lagging the English one, and CI now watches it.**
    `docs/README_RU.md` had never described starting the GUI at all, so
    `--port`, `--no-browser` and `--self-test` existed in English only, and

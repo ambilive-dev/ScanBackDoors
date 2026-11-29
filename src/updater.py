@@ -50,7 +50,7 @@ from urllib.request import build_opener, HTTPRedirectHandler, Request
 try:                                        # single source of truth: version.py next to this file
     from version import VERSION
 except ImportError:                         # a single uploaded file still has to start
-    VERSION = "3.3.1"                       # keep in sync with src/version.py (tests/test_release.py checks it)
+    VERSION = "3.4"                         # keep in sync with src/version.py (tests/test_release.py checks it)
 
 # ---------------------------------------------------------------------------
 # constants

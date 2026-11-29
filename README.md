@@ -7,10 +7,10 @@ Only Python 3.6+ is required, nothing needs to be installed (no Tk, no pip). No 
 
 | Component | Version | What it is |
 |---|---|---|
-| `src/scan_backdoors.py` | 3.3.1 | The scanner: signatures, baseline diff against a clean Joomla, multi-processing, CSV/JSON/XLSX reports |
-| `src/scan_backdoors_gui.py` | 3.3.1 | Browser-based GUI: a local web server on 127.0.0.1 plus one page (scan, findings, quarantine, mass cleanup) |
-| `src/clean_malware.py` | 3.3.1 | Mass cleanup of known malware families, with quarantine and core-file restore from a clean distribution |
-| `src/updater.py` | 3.3.1 | Signature updates: safe install, activation and rollback of YARA rule packages (HTTPS, pinned hashes, nothing is ever executed) |
+| `src/scan_backdoors.py` | 3.4 | The scanner: signatures, baseline diff against a clean Joomla, multi-processing, CSV/JSON/XLSX reports |
+| `src/scan_backdoors_gui.py` | 3.4 | Browser-based GUI: a local web server on 127.0.0.1 plus one page (scan, findings, quarantine, mass cleanup) |
+| `src/clean_malware.py` | 3.4 | Mass cleanup of known malware families, with quarantine and core-file restore from a clean distribution |
+| `src/updater.py` | 3.4 | Signature updates: safe install, activation and rollback of YARA rule packages (HTTPS, pinned hashes, nothing is ever executed) |
 
 The components are one product and carry one version, written once in
 [`src/version.py`](src/version.py). `--version` on any of them prints the same number, so
@@ -637,7 +637,9 @@ The GUI needs a scanner that can report machine-readable progress (`--progress-l
 introduced with scanner 2.1); with an older one it still works and warns that exact
 progress is unavailable. Run `--version` on any of the three scripts to see what you have.
 
-A release ships `sha256sums.txt` alongside the zip with the zip's SHA-256 (verify with
+A release carries `sha256sums.txt` next to the zip with the zip's SHA-256, computed
+by the maintainer when the release is cut: there is no generator in the repository,
+so a release without that file is an oversight rather than a feature (verify with
 `Get-FileHash -Algorithm SHA256` on Windows or `sha256sum -c sha256sums.txt` on Linux).
 
 ## Development
