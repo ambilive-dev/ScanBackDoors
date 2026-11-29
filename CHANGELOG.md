@@ -5,6 +5,17 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **The offline audit database stays self-service, as a decision rather than a gap.**
+   The owner declined to buy the WPVulnerability bulk key (sponsor-issued, from
+   1,200 €/year), so this repository ships the generator and no database, and holds no
+   key. What that promises, stated instead of left implied: an offline CVE audit reports
+   `0 entries` and says so; `--online` is the working path and needs no key, because the
+   service's per-component endpoints are open; no `--update-audit` channel is built, since
+   there would be nothing to deliver. Recorded in `docs/OPEN_QUESTIONS.md` #16 together
+   with one consequence of the refusal that is easy to miss: the CISA KEV overlay - the
+   only source in this contour that asks for neither money nor a key - cannot be
+   refreshed today, because `--fetch` demands the bulk key before it reaches the KEV
+   catalog. Giving KEV its own step is a separate small decision.
 - **A fact about WPVulnerability's bulk key, corrected against the source.** The
    repository said the `/all/` key is free. It is not: the service's own announcement of
    2022-10-04 states the key "will be offered to those who sponsor the project", and its
