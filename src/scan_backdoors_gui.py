@@ -1399,14 +1399,15 @@ class App(object):
             v = ""
         return {"version": v, "components": [{"name": c["name"], "version": c["version"],
                                              "slug": self._slug_of(Path(c["folder"]).name),
-                                             "folder": c["folder"], "loaded": c["loaded"]}
+                                             "folder": c["folder"], "loaded": c["loaded"], "component": bool(c.get("component"))}
                                             for c in components]}
 
-    def baseline_fetch(self, version="", slug=""):
+    def baseline_fetch(self, version="", slug="", site_folder=""):
         """Start the job that downloads clean originals over HTTPS: the official Joomla
         Full_Package (joomla_baseline.py, GitHub releases) for the core, or the official
         package of one component (component_baseline.py). On success the baseline folders are
-        added to the scan settings automatically."""
+        added to the scan settings automatically. `folder` is the extension's path on the site,
+        which is the only thing that tells two same-named extensions apart."""
         slug = re.sub(r"[^a-z0-9]", "", str(slug or "").lower())
         if not slug:
             v = str(version or "").strip()
@@ -1421,12 +1422,12 @@ class App(object):
             if not tool.is_file():
                 raise ApiError("joomla_baseline.py was not found next to the scanner.")
             out = Path(self._baselines_dir())          # the data folder, not the folder of the code
-            folder = out / ("Joomla_" + v)
+            dest = out / ("Joomla_" + v)               # joomla_baseline.py names it after the version
             cmd = [python_exe(), "-u", str(tool), v, "--out", str(out)]
             label = "Joomla %s" % v
-            key = ("joomla", v)
+            on_site = ""
         else:
-            comp = self._find_component(slug)
+            comp = self._find_component(slug, site_folder)
             v = str(version or "").strip() or comp["version"]
             if not re.match(r"^\d+\.\d+\.\d+$", v):
                 raise ApiError("Bad component version: %s" % v)
@@ -1440,38 +1441,75 @@ class App(object):
             if not tool.is_file():
                 raise ApiError("component_baseline.py was not found next to the scanner.")
             out = Path(self._baselines_dir())
-            folder = out / ("%s-%s" % (slug, v))
+            # Which folder the fetcher writes is its own business (it names that folder after the
+            # publisher it knows); _finish_baseline reads the manifest the fetcher leaves behind.
+            dest = ""
             cmd = [python_exe(), "-u", str(tool), comp["name"], v, "--out", str(out)]
             label = "%s %s" % (comp["name"], v)
-            key = (slug, v)
+            on_site = comp["folder"]
         self._start_job("baseline", cmd)
         with self.lock:
             if self.job is not None:
                 self.job["text"] = "Fetching the clean %s baseline…" % label
-                self.job["baseline_folder"] = str(folder)
+                self.job["baseline_folder"] = str(dest)
                 self.job["baseline_version"] = v
-                self.job["baseline_key"] = key
                 self.job["baseline_label"] = label
-        return {"ok": True, "version": v, "folder": str(folder), "slug": slug}
+                self.job["baseline_site_folder"] = on_site
+                self.job["baseline_component"] = slug
+        return {"ok": True, "version": v, "folder": (str(dest) or None), "slug": slug}
 
-    def _find_component(self, slug):
-        """One entry of baseline_detect() by its slug, or a clear error naming what is there."""
-        found = None
-        for c in self.baseline_detect()["components"]:
-            if c["slug"] == slug or slug in c["slug"]:
-                found = c
-                break
-        if found is None:
-            raise ApiError("No component %r among the detected extensions of this site." % slug)
-        return found
+    def _find_component(self, slug, folder=""):
+        """One entry of baseline_detect(), picked by where the extension lives on the site.
 
-    def _baseline_folder_for(self, key):
-        """Where the clean originals of one engine live: the Joomla core has its own setting,
-        component folders are read from the baselines cache by <slug>-<version>."""
-        slug, ver = key
-        if slug == "joomla":
-            return Path(self._baselines_dir()) / ("Joomla_" + ver)
-        return Path(self._baselines_dir()) / ("%s-%s" % (slug, ver))
+        The install path is the key; the name is only a fallback. Two extensions of a real store
+        normalize to the same slug - the shop is `administrator/components/com_virtuemart`, and
+        osmap ships a payment plugin in `plugins/osmap/com_virtuemart` - so matching by name, let
+        alone by "one slug contains the other", made the plugin answer for the component and the
+        Fetch button of one row could fetch originals for the other.
+        """
+        comps = self.baseline_detect()["components"]
+        wanted = str(folder or "").replace("\\", "/").strip("/")
+        if wanted:
+            found = [c for c in comps
+                     if str(c["folder"] or "").replace("\\", "/").strip("/") == wanted]
+            if len(found) != 1:
+                raise ApiError("No extension %r among the detected extensions of this site." % folder)
+        else:
+            found = [c for c in comps if c["slug"] == slug]
+            if not found:
+                raise ApiError("No component %r among the detected extensions of this site." % slug)
+            if len(found) > 1:
+                raise ApiError("%s names more than one extension of this site (%s); the interface "
+                               "has to say which folder to fetch."
+                               % (slug, ", ".join(c["folder"] for c in found)))
+        entry = found[0]
+        if not entry.get("component"):
+            raise ApiError("%s is not a component (it lives in %s): clean originals are fetched for "
+                           "components, whose publishers ship a package of their own."
+                           % (entry["name"], entry["folder"]))
+        return entry
+
+    def _fetched_component_folder(self, job):
+        """The cache folder a finished component fetch produced, found by what it installs.
+
+        Three names describe one thing: the site calls the extension by its install folder
+        (`com_virtuemart`), the publisher's archive is called differently again, and the cache
+        folder is named after the source the fetcher knows (`virtuemart-4.6.4`). Deriving one from
+        another is what made a successful download look like an error, so the manifest the fetcher
+        wrote is asked instead: the reference of the requested version whose install paths cover the
+        extension's folder on the site is the one that has just arrived.
+        """
+        want = str(job.get("baseline_version") or "")
+        rel = str(job.get("baseline_site_folder") or "").replace("\\", "/").strip("/")
+        name = self._slug_of(str(job.get("baseline_component") or ""))
+        for ref in self._component_baseline_dirs():
+            if want and want not in ref["versions"]:
+                continue
+            if rel and any(rel == p or rel.startswith(p + "/") for p in ref["installs_to"]):
+                return ref["dir"]
+            if not ref["installs_to"] and name and (name in ref["slug"] or ref["slug"] in name):
+                return ref["dir"]      # a cache folder of the older layout, without a manifest
+        return ""
 
     # ------------------------------------------------------------- data folder
     # What the tools keep between runs - the whitelist they may append to, the Joomla
@@ -1650,6 +1688,10 @@ class App(object):
                       "administrator/modules", "modules",
                       "administrator/plugins", "plugins",
                       "administrator/templates", "templates")
+    # ...but a *package a publisher ships* exists only for components: this is the subset the
+    # Engines tab offers a Fetch button for. A plugin of the same family (osmap's
+    # plugins/osmap/com_virtuemart) would otherwise look like the component and download it.
+    COMPONENT_DIRS = ("administrator/components", "components")
     # A manifest may qualify its own tag (VirtueMart ships <version status="MAJOR">4.6.4</version>);
     # requiring a bare <version> made every VirtueMart install invisible.
     MANIFEST_VERSION_RE = re.compile(r"<version[^>]*>\s*([0-9][^<\s]{0,24})\s*</version>", re.I)
@@ -1800,49 +1842,71 @@ class App(object):
                 seen.add(key)
                 out.append({"name": name or d.name, "version": ver, "folder": rel,
                             "slug": self._slug_of(Path(rel).name) if rel else self._slug_of(name or d.name),
+                            "component": self._is_component(rel),
                             "core": False, "loaded": False})
         for e in out:
             e.setdefault("core", False)
+            e.setdefault("component", False)
             e.setdefault("loaded", e["name"] == "Joomla")
             e.setdefault("folder", "")
         self._mark_loaded_engines(out)
         return out
 
     def _mark_loaded_engines(self, engines):
-        """Flag the engines whose clean originals are already on disk, so the Engines tab can
-        say 'original loaded' instead of offering a second download of the same thing."""
-        loaded = []
-        bdir = self.s("baseline_dir").strip()
-        if bdir:
-            bv = self.baseline_version()
-            if bv:
-                loaded.append(("joomla", [bv]))
-        for c in self._component_baseline_dirs():
-            loaded.append((c["slug"], c["versions"]))
+        """Flag the extensions whose clean originals are already on disk, so the Engines tab can
+        say 'original loaded' instead of offering a second download of the same thing.
+
+        A reference is keyed by the paths its own manifest says it installs, not by how similar the
+        names look to each other. The VirtueMart cache holds the files of `com_virtuemart`; marking
+        `mod_virtuemart_cart` - or osmap's `plugins/osmap/com_virtuemart` - as loaded because their
+        slug contains "virtuemart" would tell the operator that those files are compared when
+        nothing compares them at all.
+        """
+        core_version = None
+        if self.s("baseline_dir").strip():
+            core_version = self.baseline_version()
+        refs = [r for r in self._component_baseline_dirs() if r["installs_to"]]
         for e in engines:
-            keys = {self._slug_of(e["name"])}
-            if e["folder"]:
-                keys.add(self._slug_of(Path(e["folder"]).name))
-            for slug, versions in loaded:
-                if e["version"] in versions and any(slug == k or slug in k or k in slug
-                                                    for k in keys if k):
+            if e["name"] == "Joomla":
+                if core_version and e["version"] == core_version:
+                    e["loaded"] = True
+                continue
+            rel = str(e.get("folder") or "").replace("\\", "/").strip("/")
+            if not rel:
+                continue
+            for ref in refs:
+                if e["version"] in ref["versions"] and \
+                        any(rel == p or rel.startswith(p + "/") for p in ref["installs_to"]):
                     e["loaded"] = True
                     break
 
     @staticmethod
     def _slug_of(text):
-        """com_virtuemart, VIRTUEMART and virtuemart-4.6.4 all name the same component.
+        """VIRTUEMART, com_virtuemart and virtuemart-4.6.4 normalized to one comparable string.
 
-        The type prefix is kept: mod_cart and com_cart are different things, and the slug ends up
-        as the name of the cache folder. Matching two slugs is therefore done by containment, not
-        by equality (see _mark_loaded_engines).
+        The type prefix is kept: mod_cart and com_cart are different extensions. Slugs are only
+        used for naming and for looking an entry up - never to decide that two of them are the same
+        thing, which is what the install paths of a reference manifest are for.
         """
         return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
+
+    @classmethod
+    def _is_component(cls, folder):
+        """Whether an extension lives where Joomla installs components.
+
+        Only a component has a package of its own that a publisher ships and `component_baseline.py`
+        knows how to fetch, so this is what decides where the Engines tab may offer a Fetch button.
+        """
+        rel = str(folder or "").replace("\\", "/").strip("/")
+        return any(rel == p or rel.startswith(p + "/") for p in cls.COMPONENT_DIRS)
 
     def _component_baseline_dirs(self):
         """Clean component folders already downloaded into the baselines cache: Joomla named
         them <slug>_<version> (akeeba_8.10.4), the component fetcher names them <slug>-<version>
-        (virtuemart-4.6.4), so both spellings are read."""
+        (virtuemart-4.6.4), so both spellings are read. What a folder really covers is taken from
+        the manifest written next to it - a folder without one states a version and no paths, and
+        is never used to call some other extension's files "compared".
+        """
         out = []
         base = Path(self._baselines_dir())
         try:
@@ -1854,8 +1918,21 @@ class App(object):
             if not slug or not re.match(r"^\d", ver or ""):
                 continue
             jv = self._joomla_version(d) if (d / "libraries").is_dir() else None
+            stated = {}
+            manifest = Path(str(d) + ".baseline.json")
+            if manifest.is_file():
+                try:
+                    stated = json.loads(manifest.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    stated = {}
+            if isinstance(stated, dict) and str(stated.get("version") or "").strip():
+                ver = str(stated["version"]).strip()
+            installs = [str(p).replace("\\", "/").strip("/")
+                        for p in ((stated or {}).get("installs_to") or []) if str(p).strip()] \
+                if isinstance(stated, dict) else []
             out.append({"slug": self._slug_of(slug), "dir": str(d), "name": d.name,
-                        "versions": [ver] + ([jv] if jv and jv != ver else [])})
+                        "versions": [ver] + ([jv] if jv and jv != ver else []),
+                        "installs_to": installs})
         return out
 
     def _refresh_engines(self):
@@ -2613,13 +2690,21 @@ class App(object):
         folder_raw = job.get("baseline_folder") or ""
         ver = job.get("baseline_version") or ""
         label = job.get("baseline_label") or ("Joomla %s" % ver)
-        key = job.get("baseline_key") or ("joomla", ver)
+        # which of the two downloaders ran is told by whether the job named an extension's folder
+        # on the site; the core's own setting is a single folder, a component joins a list
+        is_component = bool(job.get("baseline_site_folder"))
+        if code == 0 and is_component:
+            # the fetcher names the cache folder after the source it knows (virtuemart-4.6.4), while
+            # the site names the same thing after its install folder (com_virtuemart): reading one
+            # name off the other is how a finished download used to be reported as an error, so the
+            # manifest the fetcher wrote is asked where the files really went
+            folder_raw = self._fetched_component_folder(job) or folder_raw
         if code != 0 or not folder_raw or not Path(folder_raw).is_dir():
             self.status = "The baseline download finished with an error (code %s), see the log." % code
             self.notify("error", "Baseline",
                         "The clean %s baseline was not fetched. See the log for details." % label)
             return
-        if key[0] == "joomla":
+        if not is_component:
             self.update_settings({"baseline_dir": folder_raw})
         else:
             # a component's clean folder goes to the list of extra baseline folders: the scanner
@@ -2966,7 +3051,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/baseline/detect":
             return app.baseline_detect()
         if path == "/api/baseline/fetch":
-            return app.baseline_fetch(str(body.get("version") or ""), str(body.get("slug") or ""))
+            return app.baseline_fetch(str(body.get("version") or ""), str(body.get("slug") or ""),
+                                      str(body.get("folder") or ""))
         if path == "/api/signatures/update":
             return app.signatures_update()
         if path == "/api/signatures/rollback":
@@ -4056,11 +4142,14 @@ async function saveSettings() {
     if (r && r.site_pending_apply) toast('A job is running: the new site folder takes effect after it finishes, and the running scan keeps its own results.', 'warn');
   } catch (e) { showErr(e); }
 }
-async function fetchBaseline(autoScan, slug, name, version) {
+async function fetchBaseline(autoScan, slug, name, version, folder) {
   try {
     await saveSettings();
     const d = await api('/api/baseline/detect', {});
-    const comp = slug ? (d.components || []).filter((c) => c.slug === slug)[0] : null;
+    // the folder on the site identifies the extension; the name does not, because two of them can
+    // be called com_virtuemart (the shop component, and a payment plugin that borrows the name)
+    const comp = slug ? (d.components || []).filter((c) => (folder
+      ? c.folder === folder : c.slug === slug))[0] : null;
     if (slug && comp && comp.loaded) { toast('The clean ' + comp.name + ' ' + comp.version + ' folder is already loaded.', 'ok'); return; }
     const what = slug ? ((name || (comp && comp.name) || slug) + ' ' + (version || (comp && comp.version)))
                       : ('Joomla ' + d.version);
@@ -4073,7 +4162,9 @@ async function fetchBaseline(autoScan, slug, name, version) {
       detail + '\n\nThis is the only part of the app that reaches the internet, and only after this confirmation.',
       'Download');
     if (!yes) return;
-    const r = await api('/api/baseline/fetch', slug ? {slug: slug, version: version || ''} : {version: d.version});
+    const r = await api('/api/baseline/fetch', slug
+      ? {slug: slug, version: version || '', folder: folder || (comp && comp.folder) || ''}
+      : {version: d.version});
     if (autoScan && !slug) S.autoScanBaseline = true;
     toast('Downloading the ' + what + ' baseline - progress in the Log tab.', 'ok');
   } catch (e) { msgDlg('Baseline', e.message, 'error'); }
@@ -4435,8 +4526,11 @@ function paintEngines(st) {
       }
       // A shop component belongs on this list as much as the core does: its files are the ones
       // a visitor can reach, and "not downloaded" describes our cache, never the file itself.
-      const get = (!core && e.slug && !e.loaded)
-        ? '<button class="btn" data-slug="' + esc(e.slug) + '" data-name="' + esc(e.name) + '" data-ver="' + esc(e.version) + '">Fetch</button>'
+      // The button is only for components: a publisher ships a package of a component, and an
+      // extension of another type that merely has a similar folder must not download it.
+      const get = (!core && e.slug && !e.loaded && e.component)
+        ? '<button class="btn" data-slug="' + esc(e.slug) + '" data-name="' + esc(e.name) + '"'
+          + ' data-ver="' + esc(e.version) + '" data-folder="' + esc(e.folder || '') + '">Fetch</button>'
         : '';
       rows += '<tr><td class="engName">' + esc(e.name) + (e.folder ? '<div class="engDir">' + esc(e.folder) + '</div>' : '')
             + '</td><td class="engVer">' + esc(e.version) + '</td><td>' + org + '</td><td>' + get + '</td></tr>';
@@ -4450,7 +4544,7 @@ function paintEngines(st) {
   const fb = $('engFetch');
   if (fb) fb.addEventListener('click', () => fetchBaseline(false));
   document.querySelectorAll('#eng button[data-slug]').forEach((b) => b.addEventListener('click',
-    () => fetchBaseline(false, b.dataset.slug, b.dataset.name, b.dataset.ver)));
+    () => fetchBaseline(false, b.dataset.slug, b.dataset.name, b.dataset.ver, b.dataset.folder)));
   const ub = $('sigUpdate');
   if (ub) ub.addEventListener('click', updateSignatures);
   const rb = $('sigRollback');

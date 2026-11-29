@@ -52,8 +52,12 @@ from joomla_baseline import (  # noqa: E402
     _remove, _safe_member_path, default_out_dir, http_download, sha256_file, validate_version,
 )
 
-VERSION = "1.0"
-USER_AGENT = "ScanBackDoors/1.0 (clean-baseline fetch for hash comparison; one file, by hand)"
+try:
+    from version import VERSION
+except ImportError:
+    VERSION = "3.4"  # single-file fallback; must equal src/version.py
+
+USER_AGENT = "ScanBackDoors/" + VERSION + " (clean component baseline, fetched by hand)"
 # A component package is a few tens of MB. Anything bigger means the link was not a package
 # (an index page, a disk image, a server sending an endless body), and it is stopped, not stored.
 MAX_ARCHIVE_BYTES = 160 * 1024 * 1024

@@ -55,7 +55,7 @@ import zipfile
 DEFAULT_REPO = "ambilive-dev/ScanBackDoors"    # where this project's releases live
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 
-# The bundle: what a person needs to run the five tools, plus what README points at.
+# The bundle: what a person needs to run the six tools, plus what README points at.
 BUNDLE_PATHS = [
     ".gitignore",                  # in v3.3.1's bundle; harmless, kept for parity
     "CHANGELOG.md",                # what changed, and the version a user is reading

@@ -24,6 +24,7 @@ SCRIPTS = {
     "scan_backdoors_gui.py": "scan_backdoors_gui",
     "clean_malware.py": "clean_malware",
     "joomla_baseline.py": "joomla_baseline",
+    "component_baseline.py": "component_baseline",   # imports joomla_baseline: same folder, same bundle
     "updater.py": "updater",
 }
 ROOT_FILES = ["README.md", "LICENSE", "CHANGELOG.md", "SECURITY.md", "start.bat", ".gitignore",

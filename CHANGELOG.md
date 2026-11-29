@@ -28,7 +28,8 @@ release is a tag with that number.
    `HOTFIX_com_virtuemart_patcher_4.8.10.zip` and `vmadmin_4.6.0.11214.zip`, and a rule that only
    asks which names contain the version finds every version ambiguous — trying the plainest of the
    remaining names first and reading the downloaded archive's manifest before hashing any of it, so
-   an archive that turns out to install a sibling extension is refused rather than used. and unpacks it to `<data>/joomla-baselines/virtuemart-4.6.4/` with a manifest of
+   an archive that turns out to install a sibling extension is refused rather than used, and unpacks it
+    to `<data>/joomla-baselines/virtuemart-4.6.4/` with a manifest of
    PHP digests and the paths the extension installs to. VirtueMart ships a Joomla *package* — one
    archive holding six others, with no component file in it — so the wrapper is taken apart by its
    own manifest and the archive that installs `com_virtuemart` is kept: the sibling archives are
@@ -40,8 +41,21 @@ release is a tag with that number.
    counted (`Component files`), a different one is named as differing from the official file. On the
    copy of the live shop, 603 `com_virtuemart` files matched and were skipped, none wrongly reported
    as differing, and the report went from 2779 rows to 2747 — those files had been heuristics-only
-   before, 42 of them reported. In the GUI it is a *Fetch* button on each listed extension whose
+   before, 42 of them reported. In the GUI it is a *Fetch* button on each listed component whose
    publisher is known, and the folder lands in the settings the next scan is built from.
+ - **Wiring that had never been run through the interface, run through the interface.** The first
+   live press of that button on the shop site finished the download and then reported "the baseline
+   download finished with an error (code 0)", and nothing joined the settings: the interface had
+   derived the cache folder's name from the site's install folder (`comvirtuemart-4.6.4`) while the
+   fetcher names it after the publisher it knows (`virtuemart-4.6.4`). Two rows of the same list also
+   claimed an original they had never been compared against, because "the slug contains it" matched
+   the shop's component, its modules, and OSMap's plugin folder that happens to be called
+   `com_virtuemart` — and the last of those was as clickable as the component itself, one slug for
+   both. What identifies an extension is now where it is installed: the Fetch button is offered for
+   components and keyed to the install folder, a reference is asked by its own manifest which folders
+   it answers for, and a finished job reads that manifest to find what arrived instead of re-deriving
+   a name. The cache folder, the settings line and the `--component-baseline` argument of the next
+   scan were then checked against the live site, not against a stub.
  - **Changing the site folder no longer leaves the previous site on screen.** The Results tab, the AI
    verdicts and the audit panel all answer from one report file, and the default path of that file
    does not change with the site, so editing *Site folder* used to keep showing the findings of the

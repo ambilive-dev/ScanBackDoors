@@ -5,7 +5,7 @@ The release assets of this project were assembled by hand up to v3.4, which is h
 promised sha256sums.txt can lag the release it belongs to. What is checked here is the
 part that a person used to do by eye:
 
-  * the bundle carries the code a user actually runs (engines/, the five tools, the
+  * the bundle carries the code a user actually runs (engines/, the shipped tools, the
     whitelist) and none of what a release note promises is absent (tests/, .github/);
   * the same ref builds the same bytes - the property that makes a published sha256
     checkable years later;
@@ -95,8 +95,11 @@ class BundleTest(unittest.TestCase):
         names = self.names_in(zip_path)
         for needed in ("engines/yara_engine.py", "engines/vuln_engine.py",
                        "src/scan_backdoors.py", "src/updater.py", "src/version.py",
+                       "src/joomla_baseline.py",
                        "data/whitelist-known-clean.txt", "README.md",
                        "docs/README_RU.md", "start.bat"):
+            # the ref built is the released tag, so this list can only name what that tag shipped:
+            # a tool added after it (component_baseline.py) is covered by test_release's src/ list
             self.assertIn(needed, names,
                           "a bundle without %s does not run, or does not explain itself"
                           % needed)

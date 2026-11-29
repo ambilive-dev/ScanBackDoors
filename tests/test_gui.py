@@ -455,8 +455,11 @@ class ComponentRecognitionTest(unittest.TestCase):
         if not os.path.isdir(base):
             return
         for name in os.listdir(base):
-            if "virtuemart" in name.lower():
+            if "virtuemart" in name.lower() or "quietshop" in name.lower():
                 shutil.rmtree(os.path.join(base, name), ignore_errors=True)
+                other = os.path.join(base, name + ".baseline.json")
+                if os.path.isfile(other):
+                    os.remove(other)
 
     @staticmethod
     def _site(home):
@@ -549,11 +552,83 @@ class ComponentRecognitionTest(unittest.TestCase):
             self.assertIsNone(gui.api("GET", "/api/state")["job"])
 
 
+    @staticmethod
+    def _put_reference(slug, version, installs_to):
+        """A clean reference already in the cache, written the way component_baseline.py writes one.
+
+        What makes a reference is not its folder name but the manifest next to it: the name is
+        whatever the publisher is called, the manifest says which paths of a site it answers for.
+        """
+        base = os.path.join(h.data_dir(), "joomla-baselines")
+        os.makedirs(base, exist_ok=True)
+        tree = os.path.join(base, "%s-%s" % (slug, version))
+        for rel in installs_to:
+            os.makedirs(os.path.join(tree, rel.replace("/", os.sep)), exist_ok=True)
+        with open(os.path.join(base, "%s-%s.baseline.json" % (slug, version)), "w",
+                  encoding="utf-8") as f:
+            json.dump({"component": slug.title(), "slug": slug, "version": version,
+                       "installs_to": installs_to,
+                       "files": {"%s/version.php" % installs_to[0]: "0" * 64}}, f)
+        return tree
+
+    def test_the_loaded_mark_follows_the_install_paths_not_the_similar_names(self):
+        """"Original loaded" is a statement about one extension's files. The cache of com_virtuemart
+        says nothing about the module of the same shop or the plugin whose folder is even named
+        com_virtuemart - marking them loaded too would let a changed file pass for a compared one."""
+        home = h.workdir("sbd-gui-loaded-")
+        self._clear_component_cache()
+        self._put_reference("virtuemart", "4.6.4", ["administrator/components/com_virtuemart"])
+        site = self._site(home)
+        with h.Gui(home) as gui:
+            gui.api("POST", "/api/settings", {"settings": {"site_dir": site}})
+            engines = gui.api("POST", "/api/preflight", {})["engines"]
+        by_folder = {e["folder"]: e for e in engines if e.get("folder")}
+        self.assertTrue(by_folder["administrator/components/com_virtuemart"]["loaded"],
+                        "the folder the reference installs into is the one that is loaded")
+        self.assertFalse(by_folder["modules/mod_cart"]["loaded"],
+                         "a module of the site shares nothing with that reference")
+        self.assertFalse(by_folder["plugins/system/mygateway"]["loaded"])
+
+    def test_an_extension_that_is_not_a_component_is_not_fetchable(self):
+        """osmap's shop plugin keeps a folder named com_virtuemart; the button that starts with the
+        shop's name must not be offered for it, because what it would download is the component."""
+        home = h.workdir("sbd-gui-notcom-")
+        self._clear_component_cache()
+        site = self._site(home)
+        plugin = os.path.join(site, "plugins", "osmap", "com_virtuemart")
+        os.makedirs(plugin)
+        with open(os.path.join(plugin, "com_virtuemart.xml"), "w", encoding="utf-8") as f:
+            f.write('<extension type="plugin" group="osmap" method="upgrade">'
+                    "<name>PLG_OSMAP_VM</name><author>OSMap</author>"
+                    "<version>5.1.4</version></extension>\n")
+        with h.Gui(home) as gui:
+            gui.api("POST", "/api/settings", {"settings": {"site_dir": site}})
+            found = [c for c in gui.api("POST", "/api/baseline/detect", {})["components"]
+                     if c["folder"] == "plugins/osmap/com_virtuemart"]
+            self.assertEqual(len(found), 1, "the plugin is on the list of detected extensions")
+            self.assertFalse(found[0]["component"], "and the interface knows it is not a component")
+            with self.assertRaises(h.ApiError) as cm:
+                # exactly what the Fetch button of that row sends
+                gui.api("POST", "/api/baseline/fetch", {"slug": found[0]["slug"],
+                                                        "version": found[0]["version"],
+                                                        "folder": found[0]["folder"]})
+            self.assertIn("not a component", str(cm.exception))
+            self.assertIsNone(gui.api("GET", "/api/state")["job"])
+            # and the name alone is not allowed to choose: the shop and this plugin slug the same
+            with self.assertRaises(h.ApiError) as cm:
+                gui.api("POST", "/api/baseline/fetch", {"slug": found[0]["slug"], "version": "5.1.4"})
+            self.assertIn("more than one extension", str(cm.exception))
+            self.assertIsNone(gui.api("GET", "/api/state")["job"])
+
+
 class ComponentFetchTest(unittest.TestCase):
     """The Fetch button of one component: which program is started, and what the GUI does after.
 
     The job runs a stub component_baseline.py, so no test here can reach the network; the seam is
-    the folder the settings point at as 'scanner_path', exactly like BaselineFetchTest.
+    the folder the settings point at as 'scanner_path', exactly like BaselineFetchTest. The stub
+    behaves like the real fetcher, which names its folder after the publisher it knows
+    (virtuemart-4.6.4) and not after the site's install folder (com_virtuemart) - the GUI has to
+    find the result by the manifest, and this test fails if it re-derives the name instead.
     """
 
     def _tools(self, home):
@@ -566,15 +641,22 @@ class ComponentFetchTest(unittest.TestCase):
             f.write("# stub scanner: --progress-lines --component-baseline --baseline-dir\n")
         fetcher = os.path.join(tools, "component_baseline.py")
         with open(fetcher, "w", encoding="utf-8") as f:
-            f.write("import pathlib, sys\n"
+            f.write("import json, pathlib, sys\n"
                     "a = sys.argv[1:]\n"
                     "out = pathlib.Path(a[a.index('--out') + 1])\n"
-                    "slug = a[0].lower()\n"
-                    "d = out / (slug + '-' + a[1])\n"
-                    "(d / 'administrator' / 'components' / 'com_virtuemart').mkdir(parents=True, exist_ok=True)\n"
-                    "(d / 'administrator' / 'components' / 'com_virtuemart' / 'version.php')"
-                    ".write_text('<?php // stub\\n')\n"
-                    "(out / (slug + '-' + a[1] + '.zip')).write_bytes(b'PK not really a zip')\n")
+                    "version = a[1]\n"
+                    "slug = 'virtuemart'          # the source the fetcher knows, not what was asked\n"
+                    "installs = ['administrator/components/com_virtuemart',\n"
+                    "            'components/com_virtuemart']\n"
+                    "d = out / (slug + '-' + version)\n"
+                    "for rel in installs:\n"
+                    "    (d / rel).mkdir(parents=True, exist_ok=True)\n"
+                    "    (d / rel / 'product.php').write_text('<?php // stub\\n')\n"
+                    "(out / (slug + '-' + version + '.baseline.json')).write_text(json.dumps(\n"
+                    "    {'component': 'VirtueMart', 'slug': slug, 'version': version,\n"
+                    "     'installs_to': installs,\n"
+                    "     'files': {'administrator/components/com_virtuemart/product.php': '0'*64}}))\n"
+                    "(out / (slug + '-' + version + '.zip')).write_bytes(b'PK not really a zip')\n")
         return stub
 
     def test_the_component_job_is_wired_and_its_folder_reaches_the_scan(self):
@@ -584,8 +666,13 @@ class ComponentFetchTest(unittest.TestCase):
         stub = self._tools(home)
         with h.Gui(home) as gui:
             gui.api("POST", "/api/settings", {"settings": {"site_dir": site, "scanner_path": stub}})
-            r = gui.api("POST", "/api/baseline/fetch", {"slug": "virtuemart", "version": "4.6.4"})
-            self.assertEqual(os.path.basename(r["folder"]), "virtuemart-4.6.4")
+            detected = [c for c in gui.api("POST", "/api/baseline/detect", {})["components"]
+                        if c["component"] and "virtuemart" in c["slug"]]
+            self.assertEqual(len(detected), 1, "the component is offered for fetching")
+            r = gui.api("POST", "/api/baseline/fetch", {"slug": detected[0]["slug"],
+                                                        "version": detected[0]["version"],
+                                                        "folder": detected[0]["folder"]})
+            self.assertTrue(r["ok"])
             deadline = time.time() + 60
             while True:
                 state = gui.api("GET", "/api/state")
@@ -598,6 +685,9 @@ class ComponentFetchTest(unittest.TestCase):
             log = "\n".join(gui.api("GET", "/api/state?since=0")["log"]["lines"])
             folder = os.path.join(h.data_dir(), "joomla-baselines", "virtuemart-4.6.4")
             self.assertIn("component_baseline.py", log.replace("\\", "/"))
+            self.assertNotIn("finished with an error", log,
+                             "a fetch that succeeded must not be reported as a failure:\n%s"
+                             % log[-2500:])
             # the archive the stub left behind is dead weight once the tree exists
             self.assertFalse(os.path.isfile(folder + ".zip"),
                              "the fetched zip has to be cleaned out of the cache")
@@ -612,6 +702,11 @@ class ComponentFetchTest(unittest.TestCase):
             log = "\n".join(gui.api("GET", "/api/state?since=0")["log"]["lines"]).replace("\\", "/")
             self.assertIn("--component-baseline", log)
             self.assertIn(folder.replace("\\", "/"), log)
+            # the Engines tab then marks exactly that extension as having its originals on disk
+            engines = gui.api("POST", "/api/preflight", {})["engines"]
+            by_folder = {e["folder"]: e for e in engines if e.get("folder")}
+            self.assertTrue(by_folder["administrator/components/com_virtuemart"]["loaded"])
+            self.assertFalse(by_folder["modules/mod_cart"]["loaded"])
 
 
 class SiteSwitchTest(unittest.TestCase):
