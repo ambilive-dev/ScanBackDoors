@@ -176,11 +176,16 @@ class StrictRedirect(HTTPRedirectHandler):
 
 
 def download(url, dest, max_bytes=MAX_DOWNLOAD, allowed_hosts=None,
-             expected_sha256=None, timeout=30, _opener=None):
-    """Stream to disk (never resp.read() at once); sha256 is computed on the fly."""
+             expected_sha256=None, timeout=30, _opener=None, ua=None):
+    """Stream to disk (never resp.read() at once); sha256 is computed on the fly.
+
+    `ua` exists for the maintainer tools that fetch third-party source trees: a host
+    may filter on the product name (extensions.joomla.org answers 403 to any User-Agent
+    containing "backdoor" - verified 2026-11-29), and a plain tool name is not a disguise.
+    The shipped code paths never pass it and keep USER_AGENT."""
     check_url(url, allowed_hosts)
     opener = _opener or build_opener(StrictRedirect(allowed_hosts))
-    req = Request(str(url), headers={"User-Agent": USER_AGENT})
+    req = Request(str(url), headers={"User-Agent": ua or USER_AGENT})
     h, total = hashlib.sha256(), 0
     try:
         resp = opener.open(req, timeout=timeout)
@@ -209,12 +214,29 @@ def download(url, dest, max_bytes=MAX_DOWNLOAD, allowed_hosts=None,
 # safe unpacking (TZ 7.3): no extractall; zip slip, symlinks, bombs refused
 # ---------------------------------------------------------------------------
 
-def safe_extract_zip(zpath, dest, max_files=MAX_FILES, max_total=MAX_TOTAL, max_ratio=MAX_RATIO):
-    """Extract ONLY *.yar/*.yara and license/copying/manifest files, safely.
+def is_rule_package_file(name, info=None):
+    """What the updater installs out of a release archive: rule files and licences.
 
+    Split out of safe_extract_zip because the clean-CMS corpus of
+    tools/fetch_clean_corpus.py unpacks with the SAME zip-slip / symlink / bomb guards
+    and a different idea of what to keep: two copies of those guards is how one of them
+    stops being true. The `info` half of the (name, info) predicate signature is unused
+    here - a rule file is chosen by its name alone."""
+    low = str(name).lower()
+    base = os.path.basename(low)
+    return bool(low.endswith(RULE_EXTS) or base.startswith(("license", "copying", "notice"))
+                or base == "manifest.json" or base.endswith(".license"))
+
+
+def safe_extract_zip(zpath, dest, max_files=MAX_FILES, max_total=MAX_TOTAL, max_ratio=MAX_RATIO,
+                     keep=None):
+    """Extract the kept files, safely; by default only .yar/.yara and licence files.
+
+    `keep(name, info)` decides what is written; everything else is simply not installed.
     Sizes are counted from what is actually written, the declared header sizes
     are used only for the early ratio test. Returns the list of extracted names.
     """
+    keep = keep or is_rule_package_file
     dest_real = os.path.realpath(dest)
     total = n = 0
     written = []
@@ -232,11 +254,7 @@ def safe_extract_zip(zpath, dest, max_files=MAX_FILES, max_total=MAX_TOTAL, max_
                 raise UpdateError("unsafe path in the archive: %r" % name)
             if ((info.external_attr >> 16) & 0o170000) == 0o120000:
                 raise UpdateError("symlink in the archive: %r" % name)
-            low = name.lower()
-            base = os.path.basename(low)
-            allowed = (low.endswith(RULE_EXTS) or base.startswith(("license", "copying", "notice"))
-                       or base == "manifest.json" or base.endswith(".license"))
-            if not allowed:
+            if not keep(name, info):
                 continue                    # anything else in the archive is simply not installed
             n += 1
             if n > max_files:

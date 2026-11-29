@@ -63,6 +63,10 @@ ignore = [
 "src/joomla_baseline.py" = ["S310"]  # same: the pinned download host
 "tools/*" = ["S603", "S608"]         # sys.executable + a literal argv; sqlite SELECT is a
                                      # constant of the script, the database is its own file
+"tools/fetch_clean_corpus.py" = ["S324"]
+                                     # the MD5 here is wordpress.org's own Content-MD5 for the
+                                     # release archive, cross-checked against the pinned SHA-256
+                                     # - the same reason engines/integrity_wp.py carries it
 "benchmarks/*" = [
     "S311",   # random.Random(seed) builds a synthetic corpus: reproducibility is the
               # feature, and nothing here is a key or a token

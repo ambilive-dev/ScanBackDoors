@@ -21,6 +21,8 @@
 #   benchmark    - a small run of benchmarks/bench_scan.py: cheap, and it fails if the
 #                  measurement harness itself breaks (it reports; it is not the budget
 #                  authority - see the comment there).
+#   fp-corpus    - the TZ §6.5 false-positive gate over real, unmodified CMS releases
+#                  (73 MB of archives from two vendors), on demand only: see the job.
 #
 # There is deliberately no `schedule:` trigger (docs/OPEN_QUESTIONS.md #18): a scheduled
 # workflow runs from the default branch only, and GitHub disables it automatically in a
@@ -289,4 +291,35 @@ jobs:
         with:
           name: benchmark-record
           path: bench-record.json
+          if-no-files-found: error
+
+  fp-corpus:
+    name: Clean-CMS corpus (FP budget)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # The gate TZ §6.5 asks for: "0 new HIGH on a clean-CMS corpus, MEDIUM/LOW within the
+    # recorded budget". It is the only job that leaves the repository at all: 73 MB of
+    # archives from two CMS vendors, 204 MB unpacked, under a minute of scanning - for GPL
+    # vendor code, which has no business being pulled into a runner that is checking a
+    # README. The repository has no schedule trigger (#18), so this fires when a person
+    # decides: after any change to engines/, to the scoring, or when the corpus manifest
+    # gets a new version. Those are exactly the moments the answer can change.
+    # Nothing of the corpus is committed or shipped: tools/clean_corpus_manifest.json (the
+    # facts: URL, version, size, digest, licence, file counts) is what is in the repository,
+    # the bytes land in the runner's data folder and die with it.
+    if: github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Fetch and verify the pinned corpus
+        run: python tools/fetch_clean_corpus.py --fetch
+      - name: Check the false-positive budget
+        run: python tools/check_fp_budget.py --report fp-budget-report.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: fp-budget-report
+          path: fp-budget-report.json
           if-no-files-found: error

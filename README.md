@@ -246,6 +246,19 @@ python3 scan_backdoors.py /home/user/site --baseline-dir /tmp/Joomla_5.1.0
 python3 scan_backdoors.py /home/user/site --whitelist whitelist.txt
 ```
 
+**A HIGH on a core file is a lead, not a verdict.** The scanner judges files by heuristics,
+and honest framework code looks like a backdoor often enough that this project measures it:
+against unmodified **WordPress core 7.1.5** it reports 5 HIGH verdicts — `wp-includes/user.php`
+(a login form reading `$_POST['pwd']`), `wp-admin/setup-config.php` (the installer writing
+`wp-config.php`), `wp-admin/includes/file.php` and `wp-includes/functions.php` (the core
+file API: list, upload, delete, permissions), and `wp-includes/Text/Diff/Engine/shell.php`
+(a file that really is named that and really calls `shell_exec`). `docs/ACCEPTANCE_TZ_v2.md`
+§8.8 names each one with the signature that produced it, and the CI corpus job fails if a
+*sixth* appears. So when a HIGH lands on a file the vendor also ships, compare it with the
+vendor's bytes before believing it: `--baseline-dir` does that automatically for a Joomla
+core, `--check-integrity --online` does it for WordPress core against wordpress.org's own
+checksum list, and `--whitelist` records a decision you already made.
+
 **`whitelist.txt` format** (one entry per line, `#` starts a comment):
 
 ```text
@@ -715,10 +728,39 @@ Python versions, with the optional engine both present and absent; repeats the w
 suite on the real 3.6 and 3.8 interpreters in digest-pinned images; applies lint, bandit
 and the coverage gate; scans this repository with its own scanner and files the code
 report into the repository's Security tab as code scanning alerts; and runs a small
-benchmark. Actions are pinned to commit SHAs. There is no `schedule:` trigger - the
+benchmark. There is also an `fp-corpus` job — the false-positive gate over real CMS
+releases — and it runs only when started by hand, for the reason given below. Actions are
+pinned to commit SHAs. There is no `schedule:` trigger - the
 workflow can be started by hand from the Actions tab (`workflow_dispatch`) - see
 [docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md) for why a cron is a decision rather
 than a default.
+
+**The clean-CMS corpus.** Synthetic fixtures cannot show what 5 900 honest PHP files of
+vendor code look like to a heuristic that hunts `base64_decode`, so the repository pins a
+small corpus of unmodified releases and measures the scanner against it:
+`tools/clean_corpus_manifest.json` is the pinned list (URL, version, size, SHA-256, licence,
+file counts — today WordPress core 7.1.5, Contact Form 7 6.2.6 and Joomla core 6.2.1, 73 MB
+of GPL-2.0-or-later code in three archives), `tools/fetch_clean_corpus.py` fetches and
+verifies it into
+a cache **outside** the checkout, and `tools/check_fp_budget.py` compares a scan against
+`tests/golden/fp_budget_clean_corpus.json`: HIGH findings are a named list with no tolerance,
+MEDIUM/LOW have ceilings, and a corpus whose bytes or file count moved is refused as
+"the corpus moved" instead of being reported as a rise in false positives.
+
+```
+python tools/fetch_clean_corpus.py --fetch          # the only step that touches the network
+python tools/check_fp_budget.py                     # the gate CI's fp-corpus job runs
+python tools/check_fp_budget.py --record            # re-record the budget (a human reviews it)
+```
+
+What is committed is the manifest of facts about the corpus, never the vendor code itself:
+that code is copyleft and 204 MB unpacked, the tool refuses a cache inside the repository,
+and the CI job that needs it downloads it on demand from two allowlisted hosts (wordpress.org
+and Joomla's GitHub release) rather than carrying it in the checkout. Where a publisher gives
+an integrity anchor the manifest says so and `--verify` checks it (WordPress publishes an MD5
+for the archive, Joomla a SHA-256 with the release); where none exists — plugins have no
+upstream checksum at all — the manifest says that too, and the pinned digest is this project's
+own, from two fetches that agreed.
 
 **Pinned CI and Dependabot.** Every action in `.github/workflows/ci.yml` is pinned to a
 40-character commit with the version it is written next to as a comment, and the `floor`

@@ -1,0 +1,54 @@
+{
+ "_readme": "Pinned clean-CMS corpus for the false-positive budget (tools/fetch_clean_corpus.py downloads and checks it, tools/check_fp_budget.py measures the scanner over it). Nothing in here is shipped or committed: the archives land in a cache outside the repository. Versions, URLs, sizes and digests were read live on 2026-11-29; `files` and `php_files` are what the archives really contain, counted the same day, not estimates. The `official` block names the anchor the bytes were checked against where the publisher offers one - WordPress publishes a per-file MD5 manifest and a Content-MD5 for the zip but no SHA-256, so that digest was computed locally and cross-checked against the official MD5; Joomla publishes a SHA-256 digest on the GitHub release, and the value here is that digest, byte for byte. `license` is the licence of the CODE inside, and it is copyleft - a second reason the trees never enter this repository. The host allowlist lives in the tool, not here: this file is data and must not be able to widen where bytes come from. To add an entry, leave sha256 null, run --fetch, and pin the printed digest only after a second fetch agrees.",
+ "entries": [
+  {
+   "name": "wordpress-core",
+   "version": "7.1.5",
+   "url": "https://downloads.wordpress.org/release/wordpress-7.1.5.zip",
+   "sha256": "cd44160a3fcce179fe170331132fcfc05e84e2f9284e2aad38df2aea6edaeab1",
+   "size": 37245999,
+   "official": {
+    "content_md5": "b3cd3d168311b48027527aacdee447fe",
+    "file_manifest": "https://api.wordpress.org/core/checksums/1.0/?version=7.1.5&locale=en_US",
+    "note": "wordpress.org serves no SHA-256 for the archive; the per-file MD5 manifest is what its own integrity check uses"
+   },
+   "license": "GPL-2.0-or-later",
+   "files": 3783,
+   "php_files": 1512,
+   "extract_dir": "wordpress-7.1.5",
+   "note": "the complete core package: wp-admin/, wp-includes/, wp-content with the default theme and Akismet; vendored SimplePie, sodium_compat, Requests, ID3, PHPMailer and 312 minified .js bundles - which is the point of putting it through a backdoor scanner"
+  },
+  {
+   "name": "contact-form-7",
+   "version": "6.2.6",
+   "url": "https://downloads.wordpress.org/plugin/contact-form-7.6.2.6.zip",
+   "sha256": "888061ac9498860ea6576ef1f82548e2ecbf55bb8dfaa0631f16149605d1247a",
+   "size": 415114,
+   "official": {
+    "note": "no anchor exists: api.wordpress.org has no plugin checksums endpoint (404, read 2026-11-29), the plugin-info API returns no checksum, and the archive served no Content-MD5 - the digest below is ours, from two fetches"
+   },
+   "license": "GPL-2.0-or-later",
+   "files": 218,
+   "php_files": 171,
+   "extract_dir": "contact-form-7.6.2.6",
+   "note": "a plugin tree is the FP case that matters most: it is what site owners actually install, and nothing upstream can tell you it is unmodified"
+  },
+  {
+   "name": "joomla-core",
+   "version": "6.2.1",
+   "url": "https://github.com/joomla/joomla-cms/releases/download/6.2.1/Joomla_6.2.1-Stable-Full_Package.zip",
+   "sha256": "1587c4ec74131ac4cbcf44bce20af22f364486c4169d5c569fb53cf8029c169c",
+   "size": 35460476,
+   "official": {
+    "github_release_digest_sha256": "1587c4ec74131ac4cbcf44bce20af22f364486c4169d5c569fb53cf8029c169c",
+    "release_api": "https://api.github.com/repos/joomla/joomla-cms/releases/latest",
+    "note": "the same bytes are served by update.joomla.org/releases/6.2.1/; downloads.joomla.org robots.txt disallows the ?format=zip download path, so it is not used"
+   },
+   "license": "GPL-2.0-or-later (the project's stated licence; LICENSE.txt in the package is the GPLv2 boilerplate)",
+   "files": 9826,
+   "php_files": 5931,
+   "extract_dir": "Joomla_6.2.1-Stable-Full_Package",
+   "note": "the release package, not the git tree: it contains the built libraries/vendor/, which is exactly where a naive heuristic finds base64_decode and curl_exec in honest code"
+  }
+ ]
+}

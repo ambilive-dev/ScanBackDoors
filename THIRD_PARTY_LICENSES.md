@@ -82,6 +82,32 @@ which is one reason the publication channel is still closed by default
     otherwise; the feed itself is never mirrored, committed or shipped.
   - **WPScan** is used nowhere, in any shape: its terms forbid storing or downloading its
     vulnerability data at all (<https://wpscan.com/terms/>).
+  - **abuse.ch MalwareBazaar** is not in the bundle and its data is not held here. Read
+    2026-11-29 (<https://abuse.ch/terms-of-use/>, effective 2025-11-04, updated 2026-10-21):
+    access is for authenticated users only (§2.1) and free "for not-for-profit purposes" with
+    query and export volume limits (§3.1-3.2); §4.1 lists MalwareBazaar among the platforms
+    whose commercial use "may require a paid subscription"; the CC0 statement of §3.4 covers
+    Feodo Tracker, SSL Blacklist and YARAify only, so MalwareBazaar carries no equivalent
+    permission; §7.3 forbids copying or making derivative works of the platforms without
+    consent, forbids high-volume harvesting, and forbids using the data to train or improve AI
+    models without Spamhaus' written consent. What this project may therefore do is a point
+    lookup of a hash an operator already found, under that operator's own personal key, with the
+    answer kept in that operator's data folder - which is exactly the shape of the maintainer
+    tool that reads it, and why no feed file, cache or fixture of theirs is ever committed.
+- The **clean-CMS corpus** (TZ v2 6.5, the false-positive budget) is real, unmodified vendor
+  software: WordPress core, a WordPress plugin and Joomla core, pinned in
+  `tools/clean_corpus_manifest.json` and fetched by `tools/fetch_clean_corpus.py` on an
+  explicit `--fetch`. The code inside those archives is **GPL-2.0-or-later**
+  (both projects), which is a second reason - after the 204 MB it unpacks to - that the trees
+  are never committed, never bundled and never mirrored: what this repository carries is the
+  manifest's facts (URL, version, size, digest, licence, file counts), and the cache lives
+  outside the checkout. Two integrity facts worth recording here: WordPress publishes no
+  SHA-256 for its release archive (an MD5 and a per-file manifest instead), and **plugins have
+  no integrity anchor at all** - api.wordpress.org answers 404 for plugin and theme checksums -
+  so the digest pinned for the plugin entry is this project's own, from two fetches that
+  agreed, and the manifest says so. `downloads.joomla.org` is not used: its robots.txt
+  disallows the download path, and the identical package is taken from the project's GitHub
+  release instead.
 
 ## Continuous integration
 

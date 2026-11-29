@@ -19,6 +19,12 @@ src/whitelist.txt
 # the tools' data folder, if someone points SBD_DATA_DIR inside the repo
 .scan_backdoors/
 
+# the clean-CMS corpus of tools/fetch_clean_corpus.py: about 210 MB of GPL vendor code.
+# The tool refuses a cache inside the checkout; this catches the one case where
+# --allow-in-repo was used anyway, so it can never reach a commit or a built release.
+corpus/
+corpus-cache/
+
 # the local Joomla baseline cache written by joomla_baseline.py
 joomla-baselines/
 *.baseline.json

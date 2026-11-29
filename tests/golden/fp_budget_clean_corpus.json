@@ -1,0 +1,224 @@
+{
+ "_comment": "False-positive budget for the clean-CMS corpus (TZ v2 6.5). Recorded by tools/check_fp_budget.py --record; the corpus itself is tools/clean_corpus_manifest.json and tools/fetch_clean_corpus.py. HIGH is a named list of files, not a count: a new file here means the scanner now calls unmodified vendor code high-confidence, which is a claim about software running on other people's servers, so there is no headroom on it. MEDIUM and LOW carry max_* recorded at +10 % of the measured value: 5 900 honest PHP files of vendor code produce hundreds of low-severity hits, and TZ 5.1 p.4 says not to call every rise a regression without reading severity and composition. Regenerate deliberately, and the diff is the whole regression report.",
+ "scanner_version": "3.4",
+ "corpora": [
+  {
+   "name": "wordpress-core",
+   "version": "7.1.5",
+   "sha256": "cd44160a3fcce179fe170331132fcfc05e84e2f9284e2aad38df2aea6edaeab1",
+   "license": "GPL-2.0-or-later",
+   "files_visited": 3783,
+   "files_flagged": 472,
+   "levels": {
+    "HIGH": 5,
+    "MEDIUM": 87,
+    "LOW": 380
+   },
+   "budget": {
+    "high_files": [
+     "wordpress/wp-admin/includes/file.php",
+     "wordpress/wp-admin/setup-config.php",
+     "wordpress/wp-includes/Text/Diff/Engine/shell.php",
+     "wordpress/wp-includes/functions.php",
+     "wordpress/wp-includes/user.php"
+    ],
+    "max_medium": 96,
+    "max_low": 418
+   },
+   "high_detail": [
+    {
+     "path": "wordpress/wp-admin/includes/file.php",
+     "score": 42,
+     "critical_hits": [
+      "web file manager / webshell behaviour (list dirs, upload, delete, rename, write, read, perms) driven by request parameters"
+     ]
+    },
+    {
+     "path": "wordpress/wp-admin/setup-config.php",
+     "score": 39,
+     "critical_hits": [
+      "credential harvester: password from $_POST -> file write",
+      "credential harvesting: password field read from $_POST"
+     ]
+    },
+    {
+     "path": "wordpress/wp-includes/Text/Diff/Engine/shell.php",
+     "score": 29,
+     "critical_hits": [
+      "typical webshell filename"
+     ]
+    },
+    {
+     "path": "wordpress/wp-includes/functions.php",
+     "score": 42,
+     "critical_hits": [
+      "web file manager / webshell behaviour (list dirs, delete, write, read, perms) driven by request parameters"
+     ]
+    },
+    {
+     "path": "wordpress/wp-includes/user.php",
+     "score": 45,
+     "critical_hits": [
+      "credential harvesting: password field read from $_POST"
+     ]
+    }
+   ],
+   "by_signature": {
+    "$_COOKIE": 54,
+    "$_GET": 594,
+    "$_POST": 694,
+    "GIF magic bytes handled in PHP (image used as a data container)": 4,
+    "PHP builds image bytes (GIF magic / blank GIF) and writes a file: image used as a data container": 1,
+    "PHP writes into an images/media folder": 2,
+    "String.fromCharCode": 121,
+    "WordPress-style filename (wp-*.php) in Joomla": 15,
+    "assert(": 38,
+    "atob / unescape": 38,
+    "base64_decode(": 16,
+    "chmod 0777": 3,
+    "chr(": 118,
+    "credential harvester: password from $_POST -> file write": 1,
+    "credential harvesting: password field read from $_POST": 3,
+    "curl_exec(": 6,
+    "document.write(": 3,
+    "error_reporting(0)": 5,
+    "eval(": 5,
+    "exec(": 4,
+    "file_put_contents(": 8,
+    "fsockopen / raw sockets": 17,
+    "goto (obfuscation)": 36,
+    "goto chain: 10 goto statements (control-flow obfuscation)": 1,
+    "goto chain: 19 goto statements (control-flow obfuscation)": 1,
+    "gzinflate/gzuncompress/hex2bin/str_rot13/frombase64": 35,
+    "hash_equals() comparing against request data (token-gated backdoor)": 6,
+    "high entropy (5.80 bits/byte): packed/encrypted code?": 1,
+    "iframe built in JS (createElement / .src=)": 11,
+    "ini_set display_errors off": 3,
+    "many blank lines before code (hidden code)": 403,
+    "move_uploaded_file(": 2,
+    "new Function(": 6,
+    "popen / proc_open": 2,
+    "random-looking filename": 14,
+    "reads a password field from $_POST (check where it goes)": 1,
+    "register_shutdown_function (deferred handler: code runs after the response)": 3,
+    "shell_exec / passthru / pcntl_exec": 5,
+    "touch() changes a file date": 16,
+    "typical webshell filename": 1,
+    "very long line (122342 chars)": 1,
+    "very long line (2656 chars)": 1,
+    "very long line (2937 chars)": 1,
+    "very long line (3015 chars)": 1,
+    "very long line (3073 chars)": 1,
+    "very long line (3766 chars)": 1,
+    "very long line (3797 chars)": 1,
+    "very long line (6618 chars)": 1,
+    "very short filename": 17,
+    "web file manager / webshell behaviour (list dirs, delete, write, read, perms) driven by request parameters": 1,
+    "web file manager / webshell behaviour (list dirs, upload, delete, rename, write, read, perms) driven by request parameters": 1
+   }
+  },
+  {
+   "name": "contact-form-7",
+   "version": "6.2.6",
+   "sha256": "888061ac9498860ea6576ef1f82548e2ecbf55bb8dfaa0631f16149605d1247a",
+   "license": "GPL-2.0-or-later",
+   "files_visited": 218,
+   "files_flagged": 14,
+   "levels": {
+    "HIGH": 0,
+    "MEDIUM": 1,
+    "LOW": 13
+   },
+   "budget": {
+    "high_files": [],
+    "max_medium": 2,
+    "max_low": 15
+   },
+   "high_detail": [],
+   "by_signature": {
+    "$_GET": 1,
+    "$_POST": 8,
+    "WordPress-style filename (wp-*.php) in Joomla": 1,
+    "base64_decode(": 1,
+    "chr(": 8,
+    "many blank lines before code (hidden code)": 2,
+    "move_uploaded_file(": 1,
+    "random-looking filename": 1,
+    "very long line (6105 chars)": 1
+   }
+  },
+  {
+   "name": "joomla-core",
+   "version": "6.2.1",
+   "sha256": "1587c4ec74131ac4cbcf44bce20af22f364486c4169d5c569fb53cf8029c169c",
+   "license": "GPL-2.0-or-later (the project's stated licence; LICENSE.txt in the package is the GPLv2 boilerplate)",
+   "files_visited": 9826,
+   "files_flagged": 1006,
+   "levels": {
+    "HIGH": 0,
+    "MEDIUM": 33,
+    "LOW": 973
+   },
+   "budget": {
+    "high_files": [],
+    "max_medium": 37,
+    "max_low": 1071
+   },
+   "high_detail": [],
+   "by_signature": {
+    "$_COOKIE": 6,
+    "$_GET": 4,
+    "$_POST": 3,
+    "PHP appends data to a file it just read (record/log store)": 1,
+    "PHP builds image bytes (GIF magic / blank GIF) and writes a file: image used as a data container": 1,
+    "PHP file inside an images/tmp subfolder": 1,
+    "PHP tag inside a non-PHP file": 1,
+    "PHP writes into an images/media folder": 11,
+    "String.fromCharCode": 48,
+    "assert(": 63,
+    "atob / unescape": 28,
+    "base64_decode(": 141,
+    "chmod 0777": 2,
+    "chr(": 363,
+    "curl_exec(": 3,
+    "document.write(": 2,
+    "dynamic variable ${$ / ${' (escaped \\$ in a string is NOT one)": 8,
+    "error_reporting(0)": 4,
+    "eval(": 10,
+    "exec(": 10,
+    "extensionless file with high-entropy printable blob (encoded payload / data drop)": 1,
+    "file inside a folder nested in a same-named folder (libraries/vendor/php-debugbar/php-debugbar)": 59,
+    "file inside a folder nested in a same-named folder (libraries/vendor/php-tuf/php-tuf)": 73,
+    "file inside a folder nested in a same-named folder (libraries/vendor/phpmailer/phpmailer)": 7,
+    "file inside a folder nested in a same-named folder (libraries/vendor/phpseclib/phpseclib)": 337,
+    "file inside a folder nested in a same-named folder (libraries/vendor/symfony/validator/Validator)": 6,
+    "file_put_contents(": 20,
+    "fsockopen / raw sockets": 17,
+    "goto (obfuscation)": 5,
+    "gzinflate/gzuncompress/hex2bin/str_rot13/frombase64": 71,
+    "hex-escaped string \\x..\\x..": 12,
+    "high entropy (5.90 bits/byte): packed/encrypted code?": 1,
+    "iframe built in JS (createElement / .src=)": 8,
+    "ini_set display_errors off": 1,
+    "many blank lines before code (hidden code)": 138,
+    "move_uploaded_file(": 4,
+    "new Function(": 6,
+    "popen / proc_open": 3,
+    "random-looking filename": 200,
+    "register_shutdown_function (deferred handler: code runs after the response)": 8,
+    "set_time_limit(0)": 5,
+    "shell_exec / passthru / pcntl_exec": 38,
+    "system(": 1,
+    "touch() changes a file date": 5,
+    "very long line (10272 chars)": 1,
+    "very long line (6105 chars)": 1,
+    "very long line (8179 chars)": 1,
+    "very short filename": 18
+   }
+  }
+ ],
+ "tolerance": {
+  "medium_low": "+10 %",
+  "high": "none, a named list"
+ }
+}

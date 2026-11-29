@@ -132,6 +132,100 @@ class WorkflowTest(unittest.TestCase):
                         "the SARIF upload must be an active pinned step, not a comment "
                         "someone half-enables without re-reading the pin")
 
+    def test_the_clean_corpus_gate_exists_and_only_runs_on_demand(self):
+        """TZ §6.5's false-positive gate over unmodified CMS releases. It is the one job that
+        leaves the repository (110 MB from two vendors), so it fires when a person decides:
+        in a repository that deliberately has no schedule (#18), `workflow_dispatch` is the
+        substitute - and the job must still name the two tools the acceptance document
+        promises, or §6.5 is a claim about a job that does not exist."""
+        parts = self.text.split("\n  fp-corpus:", 1)
+        self.assertEqual(len(parts), 2, "there is no fp-corpus job: the corpus gate is missing")
+        body = parts[1]
+        self.assertRegex(body, r"if:\s*github\.event_name == 'workflow_dispatch'",
+                         "the corpus job would download 110 MB of GPL vendor code on every push")
+        self.assertIn("tools/fetch_clean_corpus.py --fetch", body)
+        self.assertIn("tools/check_fp_budget.py", body)
+        self.assertNotIn("secrets.", body)
+        self.assertNotIn("--record", body.split("steps:")[1],
+                         "CI may check the budget; re-recording it is a human editing a diff")
+
+    def test_no_job_carries_the_corpus_itself(self):
+        """The archives are GPL vendor code and 110 MB: only the manifest of facts about them
+        is in the repository, and CI fetches the bytes when it is asked to."""
+        for name in ("wordpress-7.1.5.zip", "Joomla_6.2.1-Stable-Full_Package.zip",
+                     "contact-form-7.6.2.6.zip"):
+            self.assertNotIn(name, self.text,
+                             "CI refers to a corpus archive that is not in the checkout")
+
+
+class CorpusContractTest(unittest.TestCase):
+    """The two files that describe the clean-CMS corpus have to describe the SAME corpus.
+
+    `tools/clean_corpus_manifest.json` pins what is fetched; the budget file in tests/golden
+    records what the scanner said about exactly those bytes. If the digests stop agreeing,
+    the false-positive budget is being checked against software nobody pinned, which is the
+    one way this pair can be quietly wrong."""
+
+    MANIFEST = os.path.join(h.REPO, "tools", "clean_corpus_manifest.json")
+    BUDGET = os.path.join(h.REPO, "tests", "golden", "fp_budget_clean_corpus.json")
+
+    @classmethod
+    def setUpClass(cls):
+        if not (os.path.isfile(cls.MANIFEST) and os.path.isfile(cls.BUDGET)):
+            raise unittest.SkipTest("no corpus manifest or budget file")
+        cls.manifest = json.load(io.open(cls.MANIFEST, encoding="utf-8"))
+        cls.budget = json.load(io.open(cls.BUDGET, encoding="utf-8"))
+
+    def entries(self):
+        return {e["name"]: e for e in self.manifest["entries"]}
+
+    def corpora(self):
+        return {c["name"]: c for c in self.budget["corpora"]}
+
+    def test_every_entry_is_pinned_by_digest_size_and_licence(self):
+        for name, e in self.entries().items():
+            self.assertRegex(str(e["sha256"]), r"^[0-9a-f]{64}$",
+                             "%s is fetched on a promise, not a digest" % name)
+            self.assertGreater(int(e["size"]), 0, name)
+            self.assertGreater(int(e["files"]), 0, name)
+            self.assertTrue(str(e.get("license") or "").strip(),
+                            "%s states no licence, and the whole point of recording one is "
+                            "to notice that vendor code is copyleft" % name)
+            self.assertTrue(str(e["url"]).startswith("https://"), name)
+
+    def test_the_budget_describes_the_pinned_corpus(self):
+        entries, corpora = self.entries(), self.corpora()
+        self.assertEqual(sorted(entries), sorted(corpora),
+                         "the corpus and the budget no longer list the same entries")
+        for name, e in entries.items():
+            self.assertEqual(corpora[name]["sha256"], e["sha256"], name)
+            self.assertEqual(corpora[name]["version"], e["version"], name)
+
+    def test_high_findings_are_named_exactly_once_and_scored(self):
+        for name, c in self.corpora().items():
+            listed = c["budget"]["high_files"]
+            self.assertEqual(listed, sorted(set(listed)),
+                             "%s: HIGH files must be named once, in order" % name)
+            self.assertEqual(sorted(row["path"] for row in c["high_detail"]), listed,
+                             "%s: the detail must be about the files the budget names" % name)
+            self.assertEqual(c["levels"]["HIGH"], len(listed),
+                             "%s: the count and the list disagree" % name)
+            for row in c["high_detail"]:
+                self.assertIsInstance(row["score"], int)
+                self.assertIsInstance(row["critical_hits"], list)
+                self.assertFalse(os.path.isabs(row["path"]), row["path"])
+                self.assertNotIn("\\", row["path"], "the budget must read the same on any OS")
+
+    def test_the_ceiling_is_the_recorded_number_plus_the_promised_headroom(self):
+        sys.path.insert(0, os.path.join(h.REPO, "tools"))
+        import check_fp_budget as fpb                     # noqa: E402
+        for name, c in self.corpora().items():
+            levels, cap = c["levels"], c["budget"]
+            self.assertEqual(cap["max_medium"], fpb.max_for(levels["MEDIUM"]), name)
+            self.assertEqual(cap["max_low"], fpb.max_for(levels["LOW"]), name)
+            self.assertEqual(levels["HIGH"], len(cap["high_files"]),
+                             "%s: HIGH has no headroom, so its ceiling is the list itself" % name)
+
 
 class DevRequirementsTest(unittest.TestCase):
     @unittest.skipUnless(os.path.isfile(DEV_TOOLS), "no requirements-dev.txt")

@@ -5,6 +5,33 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **The clean-CMS corpus exists, and TZ §6.5's false-positive budget is now a gate.** Until
+   now the only FP measurement in the repository was `tools/fp_measure.py` over a synthetic
+   fixture, so "0 new HIGH on clean software, MEDIUM/LOW within budget" was a sentence with
+   nothing behind it. `tools/clean_corpus_manifest.json` pins three unmodified releases -
+   WordPress core 7.1.5 (3 783 files), Contact Form 7 6.2.6 (218), Joomla core 6.2.1 (9 826):
+   URL, version, size, SHA-256, licence, file counts. `tools/fetch_clean_corpus.py` fetches
+   them (the only action that touches the network; the host allowlist is code, not manifest
+   data; the cache lives outside the checkout and a cache inside it is refused) and unpacks
+   them **with the updater's own zip guards** - `safe_extract_zip` gained a `keep` predicate
+   and `download` a `ua` parameter, rather than the corpus growing a second copy of the
+   security-relevant paths. `tools/check_fp_budget.py` is the gate: HIGH findings are a
+   *named list with no tolerance* ("5 HIGH" does not distinguish the same five from five
+   different files), MEDIUM/LOW carry +10 % ceilings, and a corpus whose digest, version or
+   file count moved is refused as "the corpus moved" rather than reported as a rise in false
+   positives. What the corpus showed, recorded rather than buried: on **unmodified WordPress
+   core** the scanner reports 5 HIGH verdicts - `wp-includes/user.php` (`wp_authenticate()`
+   reading `$_POST['pwd']`), `wp-admin/setup-config.php` (the installer writing
+   `wp-config.php`), `wp-admin/includes/file.php` and `wp-includes/functions.php` (the core
+   file API), `Text/Diff/Engine/shell.php` (named that, and calls `shell_exec`) - each named
+   in `high_detail` with the signature that produced it; both READMEs now tell a user what a
+   HIGH on a core file means. CI gained an `fp-corpus` job, deliberately `workflow_dispatch`
+   only: 73 MB of GPL vendor code from two CMS vendors belongs in a run a person starts, and
+   this repository has no cron by decision. Only the manifest is committed - the archives are
+   GPL-2.0-or-later, and the plugin entry states honestly that no upstream integrity anchor
+   exists for it (api.wordpress.org answers 404 for plugin checksums) so the pinned digest is
+   ours. 45 tests in `tests/test_clean_corpus.py` (zero sockets), plus the manifest↔budget
+   contract and the job's shape in `tests/test_ci_and_bench.py`.
 - **A signature channel can now survive a key rotation: `minisign_pubs`.** A source pinned
    exactly one minisign key, so replacing it meant every install re-pinning *before* the first
    package signed with the new key appeared - a rotation with a blackout rather than a ritual.
