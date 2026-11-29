@@ -38,6 +38,40 @@ def hold_listener(port, hold):
     return s
 
 
+def refuse_listener():
+    """A held port that no program can take over: bind without SO_REUSEADDR, listen, and
+    close every incoming connection at once.
+
+    Both halves matter, and CI found the first one. A socket that is bound but NOT
+    listen()ed on can simply be bound again by the GUI on Linux (two SO_REUSEADDR sockets
+    may share the address while neither listens), so the port was never really busy there
+    and the test asserted nothing; on Windows the same bind is refused, which is why it
+    passed locally. And a listener that just never answers makes the harness sit in one
+    urlopen for its full timeout instead of failing fast.
+    """
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", 0))
+        s.listen(4)
+    except OSError:
+        s.close()
+        return None, None
+
+    def refuse():
+        while True:
+            try:
+                conn = s.accept()[0]
+            except OSError:
+                return                      # the listening socket was closed
+            try:
+                conn.close()                # connected, then nothing: the caller fails fast
+            except OSError:
+                pass
+
+    threading.Thread(target=refuse, daemon=True).start()
+    return s, s.getsockname()[1]
+
+
 class GuiProc(object):
     """A long-running GUI subprocess with its stdout lines collected."""
 
@@ -248,16 +282,9 @@ class AbandonedStartupTest(unittest.TestCase):
     """
 
     def test_a_gui_that_never_answers_the_requested_port_is_not_left_running(self):
-        hold = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        hold.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            # bound and deliberately never listen()ed on: the GUI cannot take the port,
-            # and a connect attempt is refused immediately instead of hanging the wait
-            hold.bind(("127.0.0.1", 0))
-        except OSError:
-            hold.close()
+        hold, busy = refuse_listener()
+        if hold is None:
             self.skipTest("cannot hold a port to make the requested one unusable")
-        busy = hold.getsockname()[1]
         home = h.workdir("sbd-gui-port-")
         gui = h.Gui(home, port=busy)
         try:

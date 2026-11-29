@@ -293,6 +293,14 @@ release is a tag with that number.
    `test_gui_port.GuiProc.run_once`, in `test_gui_doctor.run_doctor`, and in the two long runs of
    `test_ci_and_bench.py`, one of which waits 1800 seconds for a benchmark. Test:
    `AbandonedStartupTest` - a GUI that never answers the requested port is not left running.
+ - **The first version of that test was wrong, and only Linux said so** (run 46317600923: 3.6, 3.8
+   and the coverage job all reported `RuntimeError not raised`). Its fixture held the requested
+   port with a socket that was bound but never `listen()`ed on: on Windows the GUI's bind there
+   is refused, while on Linux two `SO_REUSEADDR` sockets may share an address while neither
+   listens - so the GUI took the port, answered the ping, and the test proved nothing on the
+   platform it most needed to prove it. The fixture is now a real listener that closes every
+   incoming connection at once: no takeover is possible anywhere, and the harness's ping fails
+   immediately instead of sitting out its own 60-second timeout.
 
 ## v3.4 — 2026-11-29
 - **The Russian reference stopped lagging the English one, and CI now watches it.**
