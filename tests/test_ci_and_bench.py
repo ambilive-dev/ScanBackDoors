@@ -150,12 +150,22 @@ class WorkflowTest(unittest.TestCase):
                          "CI may check the budget; re-recording it is a human editing a diff")
 
     def test_no_job_carries_the_corpus_itself(self):
-        """The archives are GPL vendor code and 110 MB: only the manifest of facts about them
+        """The archives are GPL vendor code and 73 MB: only the manifest of facts about them
         is in the repository, and CI fetches the bytes when it is asked to."""
         for name in ("wordpress-7.1.5.zip", "Joomla_6.2.1-Stable-Full_Package.zip",
                      "contact-form-7.6.2.6.zip"):
             self.assertNotIn(name, self.text,
                              "CI refers to a corpus archive that is not in the checkout")
+
+    def test_no_job_can_talk_to_malwarebazaar(self):
+        """The hash channel is a personal-key channel: abuse.ch grants access to authenticated
+        users for not-for-profit purposes, so a runner - a shared, automated, commercial-ish
+        machine - is not who the key was issued to, and a CI secret would be a second person's
+        credential used by a fleet. If a future commit wires it into CI, that is a decision
+        about someone's account, and this test is where it has to be made."""
+        for token in ("malwarebazaar", "mb-api.abuse.ch", "MB_AUTH_KEY", "Auth-Key"):
+            self.assertNotIn(token.lower(), self.text.lower(),
+                             "CI must not use anyone's personal abuse.ch key: %r" % token)
 
 
 class CorpusContractTest(unittest.TestCase):

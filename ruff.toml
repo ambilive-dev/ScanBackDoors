@@ -67,6 +67,10 @@ ignore = [
                                      # the MD5 here is wordpress.org's own Content-MD5 for the
                                      # release archive, cross-checked against the pinned SHA-256
                                      # - the same reason engines/integrity_wp.py carries it
+"tools/fetch_malwarebazaar.py" = ["S310"]
+                                     # the URL is checked against the pinned host (cms_api
+                                     # .check_url) before the request is built, exactly as
+                                     # engines/cms_api.py does
 "benchmarks/*" = [
     "S311",   # random.Random(seed) builds a synthetic corpus: reproducibility is the
               # feature, and nothing here is a key or a token

@@ -5,6 +5,28 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **The §7.4 hash channel exists, and it is a lookup, not a feed.** `tools/fetch_malwarebazaar.py`
+   asks abuse.ch MalwareBazaar about SHA-256 digests the scanner already found: one
+   `query=get_info&hash=…` POST per digest to the one allowlisted host, answers kept in
+   `<data>/malwarebazaar` for a week, `--offline` reads them back with zero sockets,
+   `--hashes-file` takes a list, `--max-lookups` refuses the run before the first request. The
+   shape is the abuse.ch Terms of Use, read in full this time (authenticated users only; free
+   "for not-for-profit purposes" with Query/Export volume limits; CC0 declared for Feodo Tracker,
+   SSL Blacklist and YARAify only; no harvesting; no training a model on their data), so there is
+   deliberately no `get_recent`, no sample download, no batch import — and no CI job, which a
+   test in `tests/test_ci_and_bench.py` now refuses, because a shared runner has no business
+   holding a personal key. The key comes from `MB_AUTH_KEY`, is masked in every printed line, and
+   an answer that echoes it back is refused before anything is stored (the rule
+   `build_audit_db.py` already applies to its api key); a cache or a `--out` report inside the
+   checkout is refused without `--allow-in-repo`; and nothing is shipped — `make_release.py
+   --list` carries neither the tool nor its answers, because their data is not ours to
+   redistribute. "Known malware" is asserted only when the returned record's own `sha256_hash`
+   equals the digest asked about, never on a status word — a tool that reported "not known"
+   because it failed to recognise a success marker would be the dangerous direction — and an
+   unrecognisable shape exits 4 instead of guessing. What is openly *not* verified: a successful
+   answer has never been fetched here (it needs an operator's own key), so the fixtures are
+   written from the service's API documentation and say so. 44 tests in
+   `tests/test_malwarebazaar.py`, zero sockets; reasoning in `docs/ACCEPTANCE_TZ_v2.md` §8.9.
 - **The clean-CMS corpus exists, and TZ §6.5's false-positive budget is now a gate.** Until
    now the only FP measurement in the repository was `tools/fp_measure.py` over a synthetic
    fixture, so "0 new HIGH on clean software, MEDIUM/LOW within budget" was a sentence with

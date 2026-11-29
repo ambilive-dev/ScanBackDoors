@@ -92,8 +92,10 @@ which is one reason the publication channel is still closed by default
     consent, forbids high-volume harvesting, and forbids using the data to train or improve AI
     models without Spamhaus' written consent. What this project may therefore do is a point
     lookup of a hash an operator already found, under that operator's own personal key, with the
-    answer kept in that operator's data folder - which is exactly the shape of the maintainer
-    tool that reads it, and why no feed file, cache or fixture of theirs is ever committed.
+    answer kept in that operator's data folder - which is exactly the shape of
+    `tools/fetch_malwarebazaar.py` (a maintainer tool, not part of the bundle), and why no feed
+    file, cache or fixture of theirs is committed, shipped or run in CI: a shared runner is not
+    whom a personal key was issued to.
 - The **clean-CMS corpus** (TZ v2 6.5, the false-positive budget) is real, unmodified vendor
   software: WordPress core, a WordPress plugin and Joomla core, pinned in
   `tools/clean_corpus_manifest.json` and fetched by `tools/fetch_clean_corpus.py` on an
