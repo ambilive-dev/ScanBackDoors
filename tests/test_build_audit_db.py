@@ -343,10 +343,16 @@ class FakeOpener(object):
     def __init__(self, routes):
         self.routes = routes              # {url: response-object or int status}
         self.calls = []
+        self.user_agents = []
 
     def open(self, req, timeout=None):
         url = req.full_url
         self.calls.append(url)
+        ua = None
+        for name, value in (req.headers or {}).items():
+            if name.lower() == "user-agent":
+                ua = value
+        self.user_agents.append(ua or "")
         hit = self.routes.get(url)
         if hit is None:
             raise AssertionError("unexpected URL fetched: %s" % url)
@@ -452,6 +458,256 @@ class FetchTest(CacheTestCase):
                         self.assertNotIn(APIKEY, f.read(), "%s would hold the key" % name)
         finally:
             shutil.rmtree(wd, ignore_errors=True)
+
+
+VEL_FIXTURE = {"success": True, "data": {
+    "api_version": "1.0", "api_version_name": "Chuckles",
+    "timestamp": "2026-07-31T15:19:41+00:00", "license": "GNU/GPL",
+    "items": [
+        {"id": "900", "title": "EasyStore Pro 2.0.1, ,  Component", "status": "1",
+         "statusText": "Live", "created": "2026-07-21T00:00:00+00:00",
+         "cve_id": "CVE-2026-2222", "vulnerable_version": "5.1.3",
+         "patch_version": "5.1.4"},
+        {"id": "880", "title": " Phoca Guestbook, ,  Other", "status": "2",
+         "statusText": "Resolved", "created": "2026-07-20T00:00:00+00:00",
+         "vulnerable_version": "1.4.2", "patch_version": "1.4.2"},
+        {"id": "870", "title": "Foo Gallery,, ,  Template", "status": "1",
+         "statusText": "Live", "start_version": "4.0.x", "vulnerable_version": "4.1"},
+        {"id": "860", "title": "Bar Module, ,  Module", "status": "1",
+         "statusText": "Live", "created": "2026-01-05T00:00:00+00:00"}]}}
+
+
+class JoomlaTestCase(unittest.TestCase):
+    """The VEL contour: fetch -> worksheet -> answered worksheet -> entries -> build.
+
+    Shapes are the live feed's (probed 2026-11-29: free-text `title`, one reported
+    version, `start_version` sometimes "4.0.x", CVE on 49 of 463 items), so the
+    parsers are pinned to what the feed really sends and not to what it should send.
+    """
+
+    def setUp(self):
+        self.wd = tempfile.mkdtemp(prefix="sbd-vel-")
+        paths = bd.cache_paths(self.wd)
+        os.makedirs(paths["joomla"])
+        with io.open(paths["vel"], "w", encoding="utf-8") as f:
+            json.dump(VEL_FIXTURE, f, ensure_ascii=False)
+        with io.open(paths["kev"], "w", encoding="utf-8") as f:
+            json.dump(KEV_FIXTURE, f, ensure_ascii=False)
+
+    def tearDown(self):
+        shutil.rmtree(self.wd, ignore_errors=True)
+
+    def worksheet(self, out=None):
+        out = out or os.path.join(self.wd, "vel.tsv")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            bd.joomla_worksheet(self.wd, out)
+        return out, buf.getvalue()
+
+    def read_tsv(self, path):
+        lines = io.open(path, encoding="utf-8").read().splitlines()
+        head = lines[0].split("\t")
+        return [dict(zip(head, line.split("\t"))) for line in lines[1:]]
+
+    @staticmethod
+    def read_json(path):
+        with io.open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def fill(self, rows):
+        """A worksheet a human answered: `rows` are dicts of the columns to set."""
+        out = os.path.join(self.wd, "answered.tsv")
+        source, _log = self.worksheet()
+        by_id = {row["vel_id"]: row for row in self.read_tsv(source)}
+        columns = bd.WORKSHEET_COLUMNS
+        with io.open(out, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\t".join(columns) + "\n")
+            for row_id, changes in rows:
+                row = dict(by_id[row_id])
+                row.update(changes)
+                f.write("\t".join(row.get(col, "") for col in columns) + "\n")
+        return out
+
+
+class JoomlaFetchTest(unittest.TestCase):
+    def test_the_feed_is_fetched_with_a_plain_tool_name_not_the_product_name(self):
+        """Probed 2026-11-29: extensions.joomla.org answers 403 to any User-Agent
+        containing "backdoor" (our product name does) and 200 to a plain tool name.
+        The scanner's UA is untouched; only this host gets the neutral one."""
+        wd = tempfile.mkdtemp(prefix="sbd-vel-fetch-")
+        try:
+            op = FakeOpener({bd.KEV_URL_DEFAULT: KEV_FIXTURE,
+                             bd.VEL_URL_DEFAULT: VEL_FIXTURE})
+            client = cms_api.AuditClient(budget=None, opener=op,
+                                         allowed_hosts=set(cms_api.ALLOWED_HOSTS) | {bd.VEL_HOST},
+                                         user_agent=bd.VEL_UA)
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                fetched, _skipped, failures = bd.joomla_fetch(wd, client=client)
+            self.assertEqual(failures, [])
+            self.assertEqual(fetched, 1)
+            self.assertEqual(op.calls, [bd.VEL_URL_DEFAULT])
+            self.assertEqual(op.user_agents, [bd.VEL_UA])
+            self.assertNotIn("ScanBackDoors", " ".join(op.user_agents))
+            self.assertTrue(os.path.isfile(bd.cache_paths(wd)["vel"]))
+        finally:
+            shutil.rmtree(wd, ignore_errors=True)
+
+    def test_a_vel_url_off_the_allowlist_is_refused_before_any_request(self):
+        wd = tempfile.mkdtemp(prefix="sbd-vel-host-")
+        try:
+            op = FakeOpener({})
+            client = cms_api.AuditClient(budget=None, opener=op,
+                                         allowed_hosts=set(cms_api.ALLOWED_HOSTS) | {bd.VEL_HOST},
+                                         user_agent=bd.VEL_UA)
+            with self.assertRaises(bd.BuildError):
+                bd.joomla_fetch(wd, client=client,
+                                vel_url="https://evil.example.org/vel.json")
+            self.assertEqual(op.calls, [])
+        finally:
+            shutil.rmtree(wd, ignore_errors=True)
+
+
+class JoomlaWorksheetTest(JoomlaTestCase):
+    def test_the_worksheet_offers_the_data_and_leaves_the_join_key_empty(self):
+        path, log = self.worksheet()
+        rows = self.read_tsv(path)
+        self.assertEqual([row["vel_id"] for row in rows], ["900", "880", "870", "860"],
+                         "newest advisory first, deterministically")
+        for row in rows:
+            self.assertEqual(row["include"], "", "a tool must not decide what to ship")
+            self.assertEqual(row["type"], "", "the feed's wording is a hint, not a type")
+            self.assertEqual(row["component"], "", "the join key is a human's decision")
+        self.assertEqual(rows[0]["identifier"], "CVE-2026-2222")
+        self.assertEqual(rows[0]["last_affected"], "5.1.3")   # the ONE reported version
+        self.assertEqual(rows[0]["fixed"], "5.1.4")
+        self.assertEqual(rows[1]["identifier"], "VEL-880",
+                         "no CVE: the VEL id says which source made the claim")
+        self.assertEqual(rows[2]["introduced"], "4.1", "no usable start: a point range")
+        self.assertEqual(rows[2]["last_affected"], "4.1")
+        self.assertIn("unparseable start_version", rows[2]["review_note"])
+        self.assertIn("no usable version", rows[3]["review_note"])
+        self.assertIn("4 row(s)", log)
+        self.assertIn("1 carry a CVE", log)
+
+
+class JoomlaImportTest(JoomlaTestCase):
+    def cache_plugin(self, *rows):
+        return self.fill(list(rows))
+
+    def test_only_answered_rows_become_entries_and_the_versions_are_point_ranges(self):
+        tsv = self.cache_plugin(
+            ("900", {"include": "y", "type": "component", "component": "com_easystore"}),
+            ("880", {"include": "", "type": "module", "component": "mod_phoca"}))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            count, refused = bd.joomla_import(self.wd, tsv)
+        self.assertEqual(refused, [])
+        self.assertEqual(count, 1, "an unanswered row was imported: %s" % buf.getvalue())
+        entries = json.load(io.open(os.path.join(bd.cache_paths(self.wd)["joomla"],
+                                                "entries.json"), encoding="utf-8"))
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        self.assertEqual(entry["cms"], "joomla")
+        self.assertEqual(entry["type"], "component")
+        self.assertEqual(entry["component"], "com_easystore")
+        self.assertEqual(entry["affected"],
+                         [{"introduced": "5.1.3", "last_affected": "5.1.3", "fixed": "5.1.4"}])
+        self.assertEqual(entry["source"], "joomla-vel")
+
+    def test_a_row_with_a_guessed_join_key_or_version_is_refused_not_repaired(self):
+        tsv = self.cache_plugin(
+            ("880", {"include": "y", "type": "", "component": ""}),
+            ("870", {"include": "y", "type": "template", "component": "tpl_foo"}),
+            ("860", {"include": "y", "type": "widget", "component": "mod_bar"}))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            count, refused = bd.joomla_import(self.wd, tsv)
+        self.assertEqual(count, 1, "only the row with a real folder name is honest")
+        joined = " | ".join(refused)
+        self.assertIn("not a name the inventory can match", joined)
+        self.assertIn("no usable version bound", joined)
+        self.assertIn("widget", joined)
+        entries = json.load(io.open(os.path.join(bd.cache_paths(self.wd)["joomla"],
+                                                "entries.json"), encoding="utf-8"))
+        self.assertEqual([e["component"] for e in entries], ["tpl_foo"])
+        self.assertEqual(entries[0]["affected"],
+                         [{"introduced": "4.1", "last_affected": "4.1"}],
+                         "one reported version claims one version, not everything older")
+
+    def test_a_worksheet_from_another_tool_is_refused(self):
+        path = os.path.join(self.wd, "other.tsv")
+        with io.open(path, "w", encoding="utf-8") as f:
+            f.write("id\tname\n1\tsomething\n")
+        with self.assertRaises(bd.BuildError):
+            bd.joomla_import(self.wd, path)
+
+
+class JoomlaBuildTest(JoomlaTestCase):
+    def seed_entries(self):
+        with io.open(os.path.join(bd.cache_paths(self.wd)["joomla"], "entries.json"),
+                     "w", encoding="utf-8") as f:
+            json.dump([
+                {"cve": "CVE-2026-2222", "cms": "joomla", "type": "component",
+                 "component": "com_easystore",
+                 "affected": [{"introduced": "5.1.3", "last_affected": "5.1.3"}],
+                 "cvss": None, "cvss_vector": "", "kev": False,
+                 "source": "joomla-vel", "summary": "EasyStore Pro 2.0.1, ,  Component"},
+                {"cve": "VEL-880", "cms": "joomla", "type": "module",
+                 "component": "mod_phoca", "affected": [{"last_affected": "1.4.2"}],
+                 "cvss": None, "cvss_vector": "", "kev": False,
+                 "source": "joomla-vel", "summary": "Phoca Guestbook"}], f)
+
+    def build(self, *extra):
+        out = os.path.join(self.wd, "vulnerabilities.json")
+        buf = io.StringIO()
+        argv = ["--workdir", self.wd, "--build", "--out", out,
+                "--generated", "2026-11-29T00:00:00Z"] + list(extra)
+        with redirect_stdout(buf):
+            rc = bd.main(argv)
+        return rc, out, buf.getvalue()
+
+    def test_a_one_sided_database_says_what_it_does_not_cover(self):
+        self.seed_entries()
+        rc, out, log = self.build()
+        self.assertEqual(rc, 0, log)
+        self.assertIn("COVERAGE: this database holds no wordpress data", log)
+        readme = self.read_json(out)["_readme"]
+        self.assertIn("covers joomla only", readme)
+        self.assertIn("no verdict here rather than a clean one", readme)
+
+    def test_only_narrows_by_name_and_a_name_without_cache_is_refused(self):
+        self.seed_entries()
+        rc, _out, log = self.build("--only", "joomla")
+        self.assertEqual(rc, 0, log)
+        rc, _out, log = self.build("--only", "wordpress")
+        self.assertEqual(rc, 1)
+        self.assertIn("the cache holds nothing for it", log)
+        rc, _out, log = self.build("--only", "drupal")
+        self.assertEqual(rc, 1)
+        self.assertIn("--only does not know drupal", log)
+
+    def test_joomla_entries_survive_the_engine_loader_and_the_kev_overlay(self):
+        self.seed_entries()
+        rc, out, log = self.build()
+        self.assertEqual(rc, 0, log)
+        accepted, problems = vuln_engine.load_database(out)
+        self.assertEqual(problems, [], problems)
+        by_id = {e["cve"]: e for e in accepted}
+        self.assertEqual(sorted(by_id), ["CVE-2026-2222", "VEL-880"])
+        self.assertTrue(by_id["CVE-2026-2222"]["kev"],
+                        "a Joomla CVE in the KEV catalog must raise the flag")
+        self.assertFalse(by_id["VEL-880"]["kev"])
+        self.assertEqual({e["cms"] for e in accepted if e["cve"] == "VEL-880"}, {"joomla"})
+
+    def test_a_cached_feed_alone_builds_nothing_at_all(self):
+        """The raw VEL cache is not a source of entries: without --import-joomla the
+        build has nothing to say about Joomla and refuses rather than writing a file
+        that looks like a database."""
+        rc, out, log = self.build()
+        self.assertEqual(rc, 1, log)
+        self.assertIn("the cache holds no answers for anything", log)
+        self.assertFalse(os.path.exists(out))
 
 
 class CliGuardTest(unittest.TestCase):

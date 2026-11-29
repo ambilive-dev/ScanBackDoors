@@ -155,9 +155,14 @@ class AuditClient(object):
 
     def __init__(self, cache_dir=None, allowed_hosts=None, budget=MAX_REQUESTS_PER_RUN,
                  timeout=TIMEOUT, max_bytes=MAX_JSON, opener=None, cache_ttl=CACHE_TTL,
-                 allow_network=True):
+                 allow_network=True, user_agent=USER_AGENT):
         self.cache_dir = cache_dir
         self.allowed_hosts = ALLOWED_HOSTS if allowed_hosts is None else set(allowed_hosts)
+        # who we say we are: a host's own filter can refuse a product name it does
+        # not know (extensions.joomla.org 403s any UA containing "backdoor" - see
+        # tools/build_audit_db.py), and that is a reason to name the tool plainly,
+        # not a reason to pretend to be a browser
+        self.user_agent = user_agent or USER_AGENT
         self.allow_network = allow_network
         self.budget = budget
         self.timeout = timeout
@@ -221,7 +226,7 @@ class AuditClient(object):
                                   % self.budget)
         self.requests += 1
         opener = self._opener or build_opener(StrictRedirect(self.allowed_hosts))
-        req = Request(str(url), headers={"User-Agent": USER_AGENT,
+        req = Request(str(url), headers={"User-Agent": self.user_agent,
                                          "Accept": "application/json"})
         try:
             resp = opener.open(req, timeout=self.timeout)

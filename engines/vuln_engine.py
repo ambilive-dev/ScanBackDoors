@@ -453,6 +453,15 @@ def audit(inventory, entries=(), client=None, integrity=None):
                        "name": "WordPress", "version": cms_version.get("version", ""),
                        "version_source": cms_version.get("source", ""),
                        "path": "wp-includes/"}] + components
+    # Joomla's own version is read by the inventory, but its extension list never
+    # contains the CMS itself: without this the Joomla core is a blind spot that no
+    # database entry can reach. Nothing verified exists online for it, so it appears
+    # only when a version was actually read - the local verdicts are all it can carry.
+    if inventory.get("cms") == "joomla" and cms_version.get("version"):
+        components = [{"cms": "joomla", "type": "core", "slug": "core",
+                       "name": "Joomla", "version": cms_version.get("version", ""),
+                       "version_source": cms_version.get("source", ""),
+                       "path": "libraries/"}] + components
     if not trusted:
         notes.append("the CMS version file does not match the official release: "
                      "every version-based verdict below is a guess")

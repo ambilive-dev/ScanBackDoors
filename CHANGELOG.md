@@ -5,6 +5,30 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **Joomla's own core is now audited as a component.** `--audit-cve` injected a `core`
+   component for WordPress only, so a local entry about Joomla itself could never be
+   reached by the join key `(cms, type, component)` no matter what the database held:
+   every Joomla site had a blind spot named Joomla. The inventoried Joomla version is
+   now carried into the audit as `core`/`core` (reported path `libraries/`), and it
+   appears only when a version was actually read — there is no verified online source
+   for Joomla (OPEN_QUESTIONS #12), so unlike WordPress it is never asked of a service,
+   and a row that could only say "version unknown" would be noise. A version file an
+   attacker modified downgrades these verdicts to `medium`, as it does everywhere else.
+- **The offline database builder learned the Joomla contour (OPEN_QUESTIONS #12, #16).**
+   `--fetch-joomla` reads Joomla's VEL feed, `--joomla-worksheet` writes it as a
+   tab-separated review file, `--import-joomla` caches the answered rows. The feed is
+   deliberately not an importer: probed 2026-11-29 it gives one reported version per
+   advisory, a CVE for 49 of 463 items, and never the extension folder the inventory
+   joins on — so `include`/`type`/`component` are left EMPTY for a human to fill, and
+   the importer refuses out loud (exit 3) any row whose folder name or version is not
+   usable. A reported version becomes a point range, so a Joomla entry claims the
+   version named and not everything older. `--only wordpress,joomla` narrows a build by
+   name and refuses a family whose cache is empty, and a one-sided database prints
+   `COVERAGE:` and says in its own `_readme` what it does not judge, because a database
+   that checks nothing looks exactly like one that found nothing. One quirk recorded for
+   whoever automates this: `extensions.joomla.org` answers 403 to any `User-Agent`
+   containing "backdoor", so the builder names itself plainly to that host alone
+   (`AuditClient` grew an optional `user_agent`; the scanner's UA is unchanged).
 - **Offline vulnerability-database builder: `tools/build_audit_db.py` (OPEN_QUESTIONS #16).**
    `--audit-cve` has had a format and no way to fill it. The builder is a maintainer tool
    (never part of the bundle) with the two sources whose terms allow it: the **WPVulnerability**

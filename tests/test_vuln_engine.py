@@ -386,6 +386,74 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(findings[0]["severity"], "high")
 
 
+class JoomlaCoreTest(unittest.TestCase):
+    """Joomla's own version used to be read by the inventory and judged by nobody: the
+    audit injected a `core` component for WordPress only, so an entry about Joomla
+    itself could never be reached by the join key `(cms, type, component)`."""
+
+    @staticmethod
+    def inventory(version="3.10.11", components=None):
+        return {"cms": "joomla",
+                "cms_version": {"version": version, "source": "declared",
+                                "file": "administrator/manifests/files/joomla.xml"},
+                "components": components if components is not None else [],
+                "problems": []}
+
+    def test_the_joomla_core_is_audited_from_the_local_database(self):
+        entries = [entry(cve="CVE-2021-3000", cms="joomla", ctype="core",
+                         component="core", introduced="3.9.0", fixed="3.10.12", cvss=7.0),
+                   entry(cve="CVE-2021-4000", cms="joomla", ctype="component",
+                         component="com_foo", introduced="1.0", fixed="1.5", cvss=9.0)]
+        comps = [component(slug="com_foo", version="1.2", ctype="component",
+                           cms="joomla", path="components/com_foo")]
+        findings, notes = ve.audit(self.inventory(components=comps), entries=entries)
+        self.assertEqual([f["cve"] for f in findings], ["CVE-2021-4000", "CVE-2021-3000"])
+        self.assertEqual([f["type"] for f in findings], ["component", "core"])
+        core = [f for f in findings if f["type"] == "core"][0]
+        self.assertEqual(core["component_version"], "3.10.11")
+        self.assertEqual(core["path"], "libraries/")
+        self.assertEqual(notes, [])
+
+    def test_a_joomla_site_asks_no_service_about_its_core(self):
+        """No verified online source exists for Joomla (OPEN_QUESTIONS #12), so the
+        core row must never cause a request - FakeClient fails the test on one."""
+        entries = [entry(cve="CVE-2021-3000", cms="joomla", ctype="core",
+                         component="core", introduced="3.9.0", fixed="3.10.12")]
+        client = FakeClient({})
+        findings, _notes = ve.audit(self.inventory(), entries=entries, client=client)
+        self.assertEqual([f["cve"] for f in findings], ["CVE-2021-3000"])
+        self.assertEqual(client.calls, [], "a Joomla verdict came from the network")
+
+    def test_an_unreadable_joomla_version_creates_no_core_row(self):
+        """WordPress injects a core component with a version it could not read because
+        the service can still answer by version; Joomla has no one to ask, so a row
+        that can only say "unknown" would be noise."""
+        findings, _notes = ve.audit(self.inventory(version=""), entries=[
+            entry(cve="CVE-2021-3000", cms="joomla", ctype="core",
+                  component="core", introduced="3.9.0", fixed="3.10.12")])
+        self.assertEqual(findings, [])
+
+    def test_a_joomla_version_file_modified_by_an_attacker_is_a_guess(self):
+        inventory = self.inventory(components=[component(
+            slug="com_foo", version="1.2", ctype="component", cms="joomla",
+            path="components/com_foo")])
+        integrity = {"modified": [{"path": "administrator/manifests/files/joomla.xml",
+                                   "expected": "a" * 32, "actual": "b" * 32}],
+                     "extra": [], "missing": []}
+        findings, notes = ve.audit(inventory, entries=[
+            entry(cve="CVE-2021-3000", cms="joomla", ctype="core",
+                  component="core", introduced="3.9.0", fixed="3.10.12")],
+            integrity=integrity)
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["confidence"], "medium",
+                         "a version from a file the attacker touched is a guess")
+        honest, _ = ve.audit(inventory, entries=[
+            entry(cve="CVE-2021-3000", cms="joomla", ctype="core",
+                  component="core", introduced="3.9.0", fixed="3.10.12")])
+        self.assertEqual(honest[0]["confidence"], "high")
+        self.assertTrue(any("does not match the official release" in n for n in notes), notes)
+
+
 class ThresholdTest(unittest.TestCase):
     def _finding(self, severity, confidence="high", kev=False):
         return {"cve": "CVE-2024-0000", "severity": severity, "confidence": confidence,
