@@ -17,7 +17,12 @@ release is a tag with that number.
    step that touches the network. The release itself - title, notes - stays a human
    act. Tests: byte-for-byte reproducibility, the sums-line format, the refusal, the
    changed byte that must not verify, and that the tool imports nothing third-party
-   and no HTTP client at all.
+   and no HTTP client at all. The first run of these tests taught the repository's own
+   lesson again: the `python:3.6-slim` / `3.8-slim` containers of the floor jobs mount
+   the checkout but ship no `git`, so asking that probe must answer "skip" instead of
+   raising out of a class decorator - and the two properties that need no git (allowed
+   imports, the declared file list) now run on every leg rather than hiding behind the
+   skip.
 - **`.github/dependabot.yml`: the project's own supply chain gets a policy (TZ v2
    §9.2, the open point the acceptance act left as item 8).** Everything CI touches is
    pinned - actions by 40-character commit with the version in a comment, the floor

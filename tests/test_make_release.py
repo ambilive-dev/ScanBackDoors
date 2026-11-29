@@ -15,8 +15,9 @@ part that a person used to do by eye:
   * the tool reaches no network and imports no third-party name - --upload shells out
     to gh, and only when a tag is named.
 
-Skipped where git is not on PATH: the python:3.x-slim containers of the floor jobs
-mount the checkout but carry no git to ask it anything.
+Skipped where git is not on PATH (the python:3.x-slim containers of the floor jobs
+mount the checkout but carry no git to ask it anything): everything that builds a ref.
+What the tool may import and what it declares it ships do not need git, and run there.
 """
 
 import io
@@ -41,9 +42,17 @@ STD_LIB_ONLY = {"argparse", "hashlib", "io", "os", "re", "shutil", "subprocess",
 
 
 def have_git():
+    """Whether git can be asked anything. The python:3.x-slim containers of the floor
+    jobs mount the checkout - so .git is there - but carry no git binary to ask it, and
+    the answer must be "skip", not an error out of the class decorator."""
     if not os.path.isdir(os.path.join(h.REPO, ".git")):
         return False
-    return subprocess.call(["git", "--version"], stdout=subprocess.DEVNULL) == 0
+    if not shutil.which("git"):
+        return False
+    try:
+        return subprocess.call(["git", "--version"], stdout=subprocess.DEVNULL) == 0
+    except OSError:
+        return False
 
 
 def a_ref():
@@ -189,6 +198,12 @@ class BundleTest(unittest.TestCase):
         rc, _ = run_main(["--ref", self.ref, "--out-dir", os.path.join(self.tmp, "w"),
                           "--upload", self.ref, "--gh", "gh-that-is-not-installed"])
         self.assertEqual(rc, 2, "the external tool failed: that is exit 2, not a crash")
+
+class ToolContractTest(unittest.TestCase):
+    """Two properties that need no git binary: what the tool is allowed to import, and
+    what it declares it ships. They run on every leg - including the slim containers,
+    where the build tests above have to skip because there is nothing to ask for a ref.
+    """
 
     def test_the_tool_touches_no_network_and_imports_nothing_third_party(self):
         """A release tool runs on the maintainer's machine with a real key nearby."""
