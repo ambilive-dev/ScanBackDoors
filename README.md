@@ -626,8 +626,8 @@ In the GUI the same reference is one click: the **Engines** tab lists every exte
 reports — with its name, version, install folder and an original-loaded mark — and puts a
 *Fetch baseline* button beside a component whose publisher is known. Two conditions, both
 deliberate. Only a component gets the button, because only a component's publisher ships a package
-this program can read: a module or a plugin of the same family (VirtueMart ships nine) is listed
-without it, and so is an unrelated plugin that merely borrows the name — the shop
+this program can read: the seven `mod_virtuemart_*` modules of the same shop are listed without it,
+and so is an unrelated plugin that merely borrows the name — the shop
 `administrator/components/com_virtuemart` and osmap's `plugins/osmap/com_virtuemart` normalize to
 the same letters, so the button is keyed to the install folder, never to the name. And
 "original loaded" is decided the same way: a downloaded reference says in its own manifest which

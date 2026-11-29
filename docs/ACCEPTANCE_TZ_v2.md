@@ -740,9 +740,10 @@ $RELEASE = '4.6.4'; }`, а искался только `define(...)`; и спи�
 принесла тот же архив с тем же `sha256` и манифест, побайтово совпадающий с полученным из
 командной строки; `component_baselines` в `~/.scan_backdoors_gui.json` получила путь к папке, а
 строка запуска скана — `--component-baseline <этот путь>`. Из 12 строк вкладки *Engines*, где
-в имени встречается «virtuemart», отметка «оригинал загружен» оказалась у одной — у
-`administrator/components/com_virtuemart`; девять модулей, `com_virtuemart_allinone`, плагин OSMap
-с папкой `com_virtuemart` и плагин поиска остались не отмечены: их файлы этот эталон не покрывает.
+в имени или в папке встречается «virtuemart», отметка «оригинал загружен» оказалась у одной — у
+`administrator/components/com_virtuemart`; остальные одиннадцать (семь модулей `mod_virtuemart_*`,
+`mod_vmmenu`, `com_virtuemart_allinone`, плагин OSMap с папкой `com_virtuemart` и плагин поиска)
+остались не отмечены: их файлы этот эталон не покрывает.
 Отказ для `VirtueMart_allinone` (разработчика нет в `COMPONENT_SOURCES`) происходит до всякого
 запроса — `EXIT=1` без единого пакета.
 

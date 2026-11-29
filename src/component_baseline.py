@@ -190,7 +190,9 @@ def pick_packages(page_html, page_url, version, rec):
     element = _norm(rec.get("element") or os.path.basename(str(rec["installs_to"][0])))
     called = _norm(rec["name"])
     found = []
-    for href, label in LINK_RE.findall(page_html):
+    for href, _anchor_text in LINK_RE.findall(page_html):
+        # only the href is read: the text a page puts between <a> and </a> describes the link the
+        # way the page likes, and a package is named by the URL it arrives from, not by that label
         url = urllib.parse.urljoin(page_url, urllib.parse.unquote(href.strip()))
         parts = urllib.parse.urlparse(url)
         host = (parts.hostname or "").lower()

@@ -1741,7 +1741,7 @@ class App(object):
         m = App.VERSION_DEFINE_RE.search(text)
         if m:
             return m.group(1)
-        for member, value in App.VERSION_MEMBER_RE.findall(text):
+        for _member, value in App.VERSION_MEMBER_RE.findall(text):
             if value.count(".") >= 1:
                 return value
         return None
