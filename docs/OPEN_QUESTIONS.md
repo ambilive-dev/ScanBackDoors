@@ -90,6 +90,19 @@
    **Открыто (перенесено за рамки Спринта 3):** фид не проверен, поэтому аудит Joomla
    работает только по локальной базе: `--online` для Joomla-расширений ни о чём не спрашивает,
    и в отчёте это написано. `engines/cms_api.py` не содержит для этого ни одного URL.
+    **Зонд 2026-11-29:** `vel.joomla.org` редиректит на
+    `extensions.joomla.org/vulnerable-extensions/`, и машиночитаемая выгрузка ЕСТЬ:
+    `extensions.joomla.org/index.php?option=com_vel&format=json` (он же алиас
+    `/vel-feed`) — JSON `{success, data: {api_version "1.0", timestamp, license,
+    items[]}}`, 463 записи (timestamp фида 2026-07-31), лицензия заявлена самим фидом
+    как **«GNU/GPL»**. Запись: id, title (свободная строка «расширение, версия, тип»),
+    description (HTML, дважды экранированный), status (1 Live / 2 Resolved),
+    created/modified; точечно — `cve_id`, `jed`, `vulnerable_version` /
+    `patch_version` / `start_version`, `risk_level`, `update_notice`. Данные живые,
+    но неструктурированные: в локальную базу — только ручной нормализацией. Не
+    закрыто: брать ли фид поставщиком генератора (пункт 16), как понимать GNU/GPL
+    применительно к данным, и что ядро Joomla в VEL не входит (ядро —
+    developer.joomla.org/security).
 13. **Подпись пакета сигнатур** — модель ключа/ротации/доставки публичного ключа;
     пока не определена, канал `--update-signatures` не запускаем.
     **Статус Спринта 2:** канал реализован (URL+sha256 из `sources.json`), но сам
@@ -182,9 +195,9 @@
     (`vulnerabilities.json`, schema 2) — генератор из bulk-эндпоинтов `/all/`
     WPVulnerability (CC0; поля уже понимает `engines/cms_api.py`) с ручной приёмкой
     записей; KEV (CC0) — отдельный оверлей флага `kev`. WPScan не используется нигде;
-    GHSA для WP/Joomla бесполезен; NVD — опция для не-CMS софта. Канал доставки (тот же
-    `sources.json` или отдельный `--update-audit`), частота и Joomla VEL (пункт 12) —
-    не решены.
+    GHSA для WP/Joomla бесполезен; NVD — опция для не-CMS софта. Для Joomla-расширений
+    с 2026-11-29 есть проверенный фид VEL (пункт 12). Канал доставки (тот же
+    `sources.json` или отдельный `--update-audit`), частота — не решены.
 
 17. **Куда публиковать SARIF самоскана — решено 2026-11-28: во вкладку Security.**
     Загрузка включена в `.github/workflows/ci.yml`: шаг `upload-sarif` (пин — коммит
