@@ -41,6 +41,10 @@ htmlcov/
 coverage.xml
 benchmarks/*-local.json
 
+# the rule package tools/publish_rules.py builds for publication: it ships as a
+# GitHub Release asset, never as a repository file
+dist/
+
 # never commit real client material: audits, dumps, ACL backups
 *_audit.csv
 *-audit.csv

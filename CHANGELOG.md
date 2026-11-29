@@ -5,6 +5,20 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **Rule-package publication tooling: `tools/publish_rules.py` (OPEN_QUESTIONS #13).**
+   The project's own signed channel gets its publisher side: identical rules always pack
+   into a byte-identical zip (sorted members, fixed timestamps), so a published sha256
+   depends on the rule content alone and not on when the package was packed; the zip
+   layout is what `updater.py` unpacks, and a test installs a freshly built package
+   through the updater's own bundle channel so the two ends of the channel cannot drift
+   apart. The tool never sees key material: signing shells out to the real `minisign`
+   (which asks for the key password itself), and uploading shells out to
+   `gh release upload` — the only network step, and only when `--upload TAG` names an
+   existing release. An unsigned upload is refused by default, and rebuilding over
+   DIFFERENT bytes drops the stale `.minisig` so a signature can never accidentally ride
+   along with bytes it does not cover. The printed `sources.json` entry is a template:
+   the key stays a trust anchor a human pins by hand. The key ceremony, the first
+   signed release and the remaining channel decisions stay with the owner (#13).
 - **SARIF reports are now actually SARIF.** `--sarif` documented itself as SARIF 2.1.0
    while two of the properties it wrote do not exist in that format: a run announced its
    scanned folder as an `originalUriBaseInfos` list instead of the `originalUriBaseIds`

@@ -531,14 +531,15 @@ A **package manifest is mandatory** for a project package (and any `--update-fro
 
 **Signatures need the optional `cryptography` package** (`pip install -r requirements-optional.txt`), and only where a source pins a key: without it the updater keeps working exactly as before by pinned sha256, prints `Signature NOT checked: …` and records `"signature": "not-checked"` in the manifest, so nobody mistakes a hash-only install for a signed one. The `minisign` program itself is never run — the key and the signature file are parsed and verified in-process, and the updater ships a test that checks that parsing against signatures the real `minisign` produced.
 
-**Publishing a signed package** (the project's own channel):
+**Publishing a signed package** (the project's own channel; the recipe and its open owner decisions live in `docs/OPEN_QUESTIONS.md` #13). Generate the key pair once, on a machine you trust; the secret key never enters the repository or CI:
 
 ```
 minisign -G -p minisign.pub -s minisign.key        # once, keep the secret key offline
-minisign -S -m rules.zip -x rules.zip.minisig -s minisign.key
+python3 tools/publish_rules.py --rules-dir ../sbd-rules                     # build: prints sha256 + sources.json entry
+python3 tools/publish_rules.py --rules-dir ../sbd-rules --sign --upload v3.4 --pubkey minisign.pub
 ```
 
-then publish both files, and put the single base64 line of `minisign.pub` into `sources.json` as `package_source.minisign_pub` (plus the `sha256` of the archive while the channel is young). Users need nothing but the pinned key: `updater.py` looks for `<url>.minisig` next to the package, or at `package_source.signature_url`.
+`tools/publish_rules.py` (a maintainer tool, not part of the bundle) packs a **deterministic** package — the same rule bytes always produce the same zip, so a published sha256 depends only on the rules — and its layout is exactly what `updater.py` unpacks (a test installs a built package through the updater's own channel to prove the two ends agree). Signing shells out to the real `minisign`, which asks for the key password itself: the tool never sees key material. Uploading shells out to `gh release upload`, the only network step, and only when `--upload TAG` names an existing release tag; an unsigned upload is refused by default. Then put the single base64 line of `minisign.pub` into `sources.json` as `package_source.minisign_pub` (plus the `sha256` of the archive while the channel is young) — the printed snippet is a template the tool never writes anywhere itself. Users need nothing but the pinned key: `updater.py` looks for `<url>.minisig` next to the package, or at `package_source.signature_url`.
 
 **Where things live** (under `--data-dir`, created on first run):
 
