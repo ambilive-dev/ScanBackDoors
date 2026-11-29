@@ -172,7 +172,16 @@ class BenchmarkTest(unittest.TestCase):
                           ' ascii wide\n  condition:\n    $a\n}\n' % (i, i)).encode())
 
     def run_bench(self, args):
-        cmd = [sys.executable, BENCH] + args
+        """Every bench here runs against a budget it cannot miss, unless the test names
+        its own: the exit code of `bench_scan.py` IS the timing verdict (0 inside the
+        budget, 3 over), and by the docstring above a test process on a shared runner
+        measures nothing worth a verdict. On 2026-11-29 (run 46255841567) a
+        windows-latest/3.11 job failed `test_a_record_never_carries_the_paths…` because
+        its 30-file warm run came out 1.389 the baseline - the test is about paths
+        leaking into a published record, and it died on the runner's mood. The budget
+        gate itself has exactly one test below, and it passes an impossible number."""
+        cmd = [sys.executable, BENCH] + (args if "--budget" in args
+                                         else args + ["--budget", "1000"])
         proc = subprocess.Popen(cmd, cwd=h.REPO, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, universal_newlines=True,
                                 encoding="utf-8", errors="replace")
