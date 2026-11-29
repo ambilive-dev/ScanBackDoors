@@ -5,6 +5,21 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **A signature channel can now survive a key rotation: `minisign_pubs`.** A source pinned
+   exactly one minisign key, so replacing it meant every install re-pinning *before* the first
+   package signed with the new key appeared - a rotation with a blackout rather than a ritual.
+   `sources.json` also accepts a list now (`minisign_pubs`, or `minisign_pub_files` for `.pub`
+   files): the signature's key id must be one of the pinned keys, and the bytes are verified
+   with the key that actually signed. Rotation becomes two entries in the list, packages
+   signed with the new key, and then deleting the old entry - which is also the revocation; a
+   refusal names the rejected id together with the trusted ones, so the message is readable
+   after the fact. What deliberately did **not** happen: no key ever enters the list from the
+   network - neither an "auto-update" nor a rotation record signed by the old key - because an
+   anchor that a downloaded file can replace is not an anchor. `MAX_PINNED_KEYS = 8` (a
+   rotation is two keys, nine is a collection), a bare string where a list belongs is refused
+   with a pointer to `minisign_pub`, the same key pinned twice is one key, and an empty list
+   means "no key" to `--require-signature`. Single-key configs behave exactly as before: not
+   one existing signature test needed editing. 8 tests in `KeyRotationTest`.
 - **The Joomla VEL licence question is answered "we take it" (documentation; no code
    changed).** The feed states its own licence inside its body as "GNU/GPL" - a code licence
    applied to a list of facts - and that open question is why the Joomla contour had been

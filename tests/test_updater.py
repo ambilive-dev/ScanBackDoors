@@ -1052,6 +1052,100 @@ class SignatureCheckTest(unittest.TestCase):
         self.assertIn("public key", str(cm.exception))
 
 
+class KeyRotationTest(unittest.TestCase):
+    """`minisign_pubs`: the window of a rotation, and the moment a key leaves it.
+
+    The anchor is a pinned list a human edits (`sources.json`), never something a fetched
+    file presents: a rotation is this list with two keys in it, a revocation is the same
+    list after the old entry is deleted. The tests below are the whole mechanism, and no
+    path in it adds a key by itself.
+    """
+
+    OLD_ID = TEST_KEY_ID
+    NEW_ID = b"\xee" * 8
+
+    def setUp(self):
+        self.archive = os.path.join(h.workdir("upd-rot-"), "rules.zip")
+        with open(self.archive, "wb") as f:
+            f.write(b"the package bytes")
+        self.bytes = b"the package bytes"
+
+    def both_keys(self):
+        return {"minisign_pubs": [pinned_key(key_id=self.OLD_ID, public=b"\x01" * 32),
+                                  pinned_key(key_id=self.NEW_ID, public=b"\x02" * 32)]}
+
+    def check(self, cfg, sig_text, crypto):
+        with crypto:
+            return up.check_signature("the package", cfg, "", self.archive, None, None, True,
+                                      [], sig_text=sig_text)
+
+    def test_the_new_key_of_the_pinned_list_may_sign(self):
+        sig, glob = b"\xcc" * 64, b"\xdd" * 64
+        crypto = FakeCrypto({sig: self.bytes,
+                             glob: sig + b"timestamp:1700000000\tfile:rules.zip"})
+        got = self.check(self.both_keys(),
+                         signature_file(key_id=self.NEW_ID, signature=sig, global_sig=glob),
+                         crypto)
+        self.assertEqual(got["signature"], "verified")
+        self.assertEqual(got["key_id"], self.NEW_ID.hex(), "the manifest records who signed")
+        self.assertEqual([c[0] for c in crypto.consulted], [b"\x02" * 32, b"\x02" * 32],
+                         "the library is asked about the key that signed, not every pinned one")
+
+    def test_the_old_key_still_works_during_the_window(self):
+        sig, glob = b"\xc5" * 64, b"\xd5" * 64
+        crypto = FakeCrypto({sig: self.bytes,
+                             glob: sig + b"timestamp:1700000000\tfile:rules.zip"})
+        got = self.check(self.both_keys(),
+                         signature_file(key_id=self.OLD_ID, signature=sig, global_sig=glob),
+                         crypto)
+        self.assertEqual(got["key_id"], self.OLD_ID.hex())
+
+    def test_a_key_deleted_from_the_list_is_refused_and_named(self):
+        """Revocation is this: the list loses the old entry, its signatures stop working."""
+        cfg = {"minisign_pubs": [pinned_key(key_id=self.NEW_ID, public=b"\x02" * 32)]}
+        crypto = FakeCrypto({})
+        with self.assertRaises(up.UpdateError) as cm:
+            self.check(cfg, signature_file(key_id=self.OLD_ID), crypto)
+        self.assertIn(self.OLD_ID.hex(), str(cm.exception))
+        self.assertIn(self.NEW_ID.hex(), str(cm.exception),
+                      "the message says what is trusted, not only what was rejected")
+        self.assertEqual(crypto.consulted, [], "a key mismatch must not reach the library")
+
+    def test_the_same_key_pinned_twice_is_one_key(self):
+        found = up.load_pinned_keys({"minisign_pub": pinned_key(),
+                                     "minisign_pubs": [pinned_key(), pinned_key()]})
+        self.assertEqual(len(found), 1)
+
+    def test_a_lone_string_in_place_of_the_list_is_refused(self):
+        with self.assertRaises(up.UpdateError) as cm:
+            up.load_pinned_keys({"minisign_pubs": pinned_key()})
+        self.assertIn("minisign_pub", str(cm.exception))
+
+    def test_a_key_collection_is_not_a_trust_anchor(self):
+        cfg = {"minisign_pubs": [pinned_key(key_id=bytes([i]) * 8)
+                                 for i in range(up.MAX_PINNED_KEYS + 1)]}
+        with self.assertRaises(up.UpdateError) as cm:
+            up.load_pinned_keys(cfg)
+        self.assertIn("rotation", str(cm.exception))
+
+    def test_pinned_keys_may_live_in_files_as_well(self):
+        base = h.workdir("upd-rot-keys-")
+        os.makedirs(os.path.join(base, "keys"))
+        for name, key_id in (("old.pub", self.OLD_ID), ("new.pub", self.NEW_ID)):
+            with io.open(os.path.join(base, "keys", name), "w", encoding="utf-8") as f:
+                f.write("untrusted comment: minisign public key\n%s\n" % pinned_key(key_id=key_id))
+        found = up.load_pinned_keys({"minisign_pub_files": ["keys/old.pub", "keys/new.pub"]}, base)
+        self.assertEqual([key_id for key_id, _public in found],
+                         sorted([self.OLD_ID.hex(), self.NEW_ID.hex()]))
+
+    def test_an_empty_list_pins_nothing_at_all(self):
+        self.assertEqual(up.load_pinned_keys({"minisign_pubs": []}), [])
+        with self.assertRaises(up.UpdateError) as cm:
+            up.check_signature("the package", {"minisign_pubs": []}, "", self.archive,
+                               None, None, True, [], require=True)
+        self.assertIn("--require-signature", str(cm.exception))
+
+
 @unittest.skipUnless(h.have_cryptography(), "real Ed25519 needs the optional cryptography package")
 class RealMinisignTest(unittest.TestCase):
     """The maths, with the fixtures the real minisign tool produced."""

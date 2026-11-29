@@ -76,14 +76,21 @@ SECRET_QUERY_RE = re.compile(r"(?i)(^|[?&])(access_token|api_?key|token|key|auth
 
 EXIT_OK, EXIT_CONFIG, EXIT_PARTIAL, EXIT_VERIFY = 0, 1, 3, 4
 
+MAX_PINNED_KEYS = 8        # a rotation has two; more than this is a key collection
+
 SOURCES_TEMPLATE = {
     "_readme": "Pinned rule channels. Nothing here is trusted because it is popular: review "
                "each source, its licence and both hashes by hand before adding it. A minisign "
                "public key (minisign_pub: the single base64 line of a .pub file) is the strongest "
                "anchor - the updater then activates only what that key signed. Pin a key AND a "
-               "sha256 while a channel is young; when both are pinned, both are checked.",
+               "sha256 while a channel is young; when both are pinned, both are checked. "
+               "Rotating the key happens HERE, by hand: put both keys in minisign_pubs "
+               "(minisign_pubs / minisign_pub_files are lists), publish packages signed with the "
+               "new one, then delete the old entry - deleting it is also how a key is revoked. A "
+               "key is never added because a downloaded file presented it.",
     "package_source": {},          # {"url": "https://…/v1/rules.zip", "sha256": "<64 hex>",
                                    #  "minisign_pub": "RWQ…", "signature_url": "https://…/rules.zip.minisig"}
+                                   #  a rotation instead: "minisign_pubs": ["RWQ old…", "RWQ new…"]
     "allowed_hosts": [],           # extra https hosts the pinned URLs may live on
     "upstream": [],                # [{"name": "…", "repo": "owner/name", "commit": "<40 hex>",
                                    #   "archive_sha256": "<64 hex>", "license": "…",
@@ -363,17 +370,38 @@ def minisign_verifier():
     return verify
 
 
-def load_pinned_key(cfg, base_dir=""):
-    """The minisign key a source pins -> (key id hex, key bytes), or None when it pins none.
+def load_pinned_keys(cfg, base_dir=""):
+    """Every minisign key a source pins -> sorted [(key id hex, key bytes)]; [] pins none.
 
-    'minisign_pub' holds the key itself (base64, what sources.json should carry);
-    'minisign_pub_file' points at a .pub file, relative names are taken from the
-    folder of sources.json - the key is pinned config, never something downloaded."""
-    text = cfg.get("minisign_pub")
-    if not text:
-        ref = cfg.get("minisign_pub_file")
-        if not ref:
-            return None
+    `minisign_pub` / `minisign_pub_file` pin the one key (the normal case).
+    `minisign_pubs` / `minisign_pub_files` pin a LIST, which is what makes a rotation
+    possible at all: the window in which a channel is signed with the new key while the old
+    one must still be trusted is a window with two keys in it. A key may only enter this
+    list through the pinned config a human edits - never because something fetched from the
+    network presented it, which is the entire difference between a trust anchor and a
+    signature check. Relative `*_file` names are taken from the folder of sources.json."""
+    texts, files = [], []
+    if cfg.get("minisign_pub"):
+        texts.append(cfg.get("minisign_pub"))
+    if cfg.get("minisign_pub_file"):
+        files.append(cfg.get("minisign_pub_file"))
+    for field, single, sink in (("minisign_pubs", "minisign_pub", texts),
+                                ("minisign_pub_files", "minisign_pub_file", files)):
+        value = cfg.get(field)
+        if not value:
+            continue
+        if isinstance(value, (list, tuple)) is False:
+            raise UpdateError("%s must be a list of public keys - a single key belongs in %s"
+                              % (field, single))
+        sink.extend(value)
+    if len(texts) + len(files) > MAX_PINNED_KEYS:
+        raise UpdateError("%d pinned minisign keys is more than %d: a rotation is old and "
+                          "new, not a key collection" % (len(texts) + len(files),
+                                                          MAX_PINNED_KEYS))
+    found = []
+    for text in texts:
+        found.append(parse_minisign_pub(text))
+    for ref in files:
         path = str(ref)
         if not os.path.isabs(path):
             path = os.path.join(base_dir or ".", path)
@@ -382,7 +410,16 @@ def load_pinned_key(cfg, base_dir=""):
                 text = f.read()
         except OSError as exc:
             raise UpdateError("the pinned minisign public key %s cannot be read: %s" % (path, exc))
-    return parse_minisign_pub(text)
+        found.append(parse_minisign_pub(text))
+    by_id = dict(found)                          # the same key pinned twice is one key
+    return sorted(by_id.items())
+
+
+def pins_any_key(cfg):
+    """Does this source name a key at all? Asked without parsing - parsing raises."""
+    cfg = cfg or {}
+    return any(cfg.get(field) for field in ("minisign_pub", "minisign_pub_file",
+                                            "minisign_pubs", "minisign_pub_files"))
 
 
 def _hash_only(label, sha_pinned, require, why, log_lines, key_id=None):
@@ -414,17 +451,20 @@ def check_signature(label, cfg, base_dir, archive, url, allowed, sha_pinned, log
     would be exactly the downgrade an attacker wants. `url=None` means "offline: no
     signature can be fetched" (--update-from-bundle without --signature).
     """
-    pinned = load_pinned_key(cfg or {}, base_dir)
-    if pinned is None:
+    pinned = dict(load_pinned_keys(cfg or {}, base_dir))
+    if not pinned:
         if require:
             raise UpdateError("--require-signature: %s pins no minisign public key "
-                              "(minisign_pub), so nothing can prove who published it" % label)
+                              "(minisign_pub / minisign_pubs), so nothing can prove who "
+                              "published it" % label)
         return {"verification": "none", "signature": "none", "key_id": None}
-    key_id, public = pinned
+    # before a signature is in hand there is no signer to name: report the sole pinned key
+    # (the pre-rotation case, unchanged), and nothing when a rotation has two in it
+    sole_key_id = list(pinned)[0] if len(pinned) == 1 else None
     if sig_text is None:
         if not url:
             return _hash_only(label, sha_pinned, require,
-                              "no signature file was given (--signature)", log_lines, key_id)
+                              "no signature file was given (--signature)", log_lines, sole_key_id)
         sig_url = str((cfg or {}).get("signature_url") or (str(url) + ".minisig"))
         dest = str(archive) + ".minisig"        # inside the caller's staging: always cleaned up
         try:
@@ -434,14 +474,15 @@ def check_signature(label, cfg, base_dir, archive, url, allowed, sha_pinned, log
         except UpdateError as exc:
             return _hash_only(label, sha_pinned, require,
                               "its signature is not available at %s (%s)" % (mask_url(sig_url), exc),
-                              log_lines, key_id)
+                              log_lines, sole_key_id)
         except (OSError, UnicodeDecodeError) as exc:
             raise UpdateError("the signature of %s cannot be read: %s" % (label, exc))
     sig = parse_minisign_sig(sig_text)                 # a broken signature is always a refusal
-    if sig["key_id"] != key_id:
-        raise UpdateError("%s is signed by key %s, but the pinned key is %s: the key in the "
-                          "config is not the key that signed this package"
-                          % (label, sig["key_id"], key_id))
+    if sig["key_id"] not in pinned:
+        raise UpdateError("%s is signed by key %s, and the pinned key(s) are %s: the key in "
+                          "the config is not the key that signed this package"
+                          % (label, sig["key_id"], ", ".join(sorted(pinned))))
+    key_id, public = sig["key_id"], pinned[sig["key_id"]]
     with io.open(archive, "rb") as f:
         message = f.read()
     if sig["alg"] == b"ED":
@@ -764,7 +805,7 @@ def channel_bundle(store, path, expected_sha256, allow_unverified, log_lines,
                 sig_text = f.read()
         except (OSError, UnicodeDecodeError) as exc:
             raise UpdateError("the --signature file %s cannot be read: %s" % (sig_path, exc))
-        if not (pkg.get("minisign_pub") or pkg.get("minisign_pub_file")):
+        if not pins_any_key(pkg):
             raise UpdateError("--signature has nothing to check against: pin the key as "
                               "package_source.minisign_pub in %s (a signature by an unknown key "
                               "proves nothing)" % store.sources)
@@ -968,7 +1009,7 @@ def channel_project(store, allow_unverified, log_lines, _download=download, requ
                           "(OPEN_QUESTIONS #13)" % store.sources)
     url = str(pkg["url"])
     want_sha = str(pkg.get("sha256") or "").lower()
-    has_key = bool(pkg.get("minisign_pub") or pkg.get("minisign_pub_file"))
+    has_key = pins_any_key(pkg)
     if not (want_sha or has_key):
         gate_unverified(allow_unverified, "package_source pins neither a sha256 nor a minisign "
                                           "public key (minisign_pub)")
