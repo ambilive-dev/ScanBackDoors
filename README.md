@@ -541,6 +541,15 @@ python3 tools/publish_rules.py --rules-dir ../sbd-rules --sign --upload v3.4 --p
 
 `tools/publish_rules.py` (a maintainer tool, not part of the bundle) packs a **deterministic** package — the same rule bytes always produce the same zip, so a published sha256 depends only on the rules — and its layout is exactly what `updater.py` unpacks (a test installs a built package through the updater's own channel to prove the two ends agree). Signing shells out to the real `minisign`, which asks for the key password itself: the tool never sees key material. Uploading shells out to `gh release upload`, the only network step, and only when `--upload TAG` names an existing release tag; an unsigned upload is refused by default. Then put the single base64 line of `minisign.pub` into `sources.json` as `package_source.minisign_pub` (plus the `sha256` of the archive while the channel is young) — the printed snippet is a template the tool never writes anywhere itself. Users need nothing but the pinned key: `updater.py` looks for `<url>.minisig` next to the package, or at `package_source.signature_url`.
 
+**Building the local vulnerability database** — `--audit-cve` reads it, and it ships empty because the scanner does not invent CVEs. Why these two sources and no others is recorded in `docs/OPEN_QUESTIONS.md` #16:
+
+```
+python3 tools/build_audit_db.py --workdir ../audit-cache --fetch   # network: bulk indexes, every component answer, CISA KEV
+python3 tools/build_audit_db.py --workdir ../audit-cache --build --out audit-db.json
+```
+
+`tools/build_audit_db.py` (a maintainer tool, never part of the bundle) fills a cache from the **WPVulnerability** API — its vulnerability data is CC0 1.0, so the built file may be redistributed — plus the **CISA KEV** catalog (CC0 1.0) as the `kev` flag, and writes the schema-2 JSON `--audit-cve` reads. WPScan's database is used nowhere: its terms forbid storing it. `--fetch` is the only network action, it is resumable (`--refresh` re-fetches), and it needs the service's **personal** bulk key (env `WPV_APIKEY`, or `--apikey`): the key sits only in the URL path, is masked in every printed line, and a test proves that no cache file and no database contains it. Version ranges are translated from the service's `version_compare` operators exactly as it states them — `max_operator: lt` becomes `fixed`, `le` becomes `last_affected` — and a bound the tool cannot parse makes the entry skipped with a reason instead of guessed. A failed fetch or an `error: 1` answer **refuses the whole build** (a database missing components silently looks like a safe web) unless `--allow-partial` declares it knowingly, which exits 3 as PARTIAL. The last step of every build hands the file to the engine's own loader — what that loader refuses, this tool does not ship — and the same cache plus `--generated` always produces the same bytes. Install the result as `<data>/audit/vulnerabilities.json` or point `--vuln-db` at it; like any feed it goes stale, and the audit says so once it is older than 90 days.
+
 **Where things live** (under `--data-dir`, created on first run):
 
 ```

@@ -5,6 +5,23 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **Offline vulnerability-database builder: `tools/build_audit_db.py` (OPEN_QUESTIONS #16).**
+   `--audit-cve` has had a format and no way to fill it. The builder is a maintainer tool
+   (never part of the bundle) with the two sources whose terms allow it: the **WPVulnerability**
+   API, whose vulnerability data is CC0 1.0, and the **CISA KEV** catalog, also CC0 1.0, used
+   only as the `kev` flag. WPScan's database is used nowhere — its terms forbid storing it.
+   `--fetch` (the only network action, resumable) pulls the `/all/` indexes, the answer behind
+   every component and the KEV catalog into a cache; `--build` works offline from that cache and
+   translates the service's `version_compare` bounds into schema-2 ranges exactly as stated
+   (`max_operator: lt` → `fixed`, `le` → `last_affected`; an unparseable bound skips the entry
+   with a reason instead of guessing). A failed fetch or an `error: 1` answer refuses the whole
+   build — a database missing components silently looks like a safe web — unless `--allow-partial`
+   says so knowingly (exit 3). Every build ends by handing its own file to `vuln_engine`'s loader
+   and by checking it against that engine's own size and entry caps, and the same cache plus
+   `--generated` yields the same bytes. The `/all/` key is personal per the service's terms:
+   it lives in the environment, is masked in output, and a test proves no cache file or built
+   database contains it. The database itself is still not shipped: filling it takes the owner's
+   key, and an empty one says so.
 - **The updater's host allowlist did not know GitHub's current release-asset CDN.**
    GitHub answers `github.com/…/releases/download/…` with a 302 to
    `release-assets.githubusercontent.com`; `StrictRedirect` refused the hop — exactly
