@@ -16,7 +16,14 @@ def run_doctor(home):
         [h.PYTHON, "-u", h.tool_path("scan_backdoors_gui.py"), "--self-test"],
         cwd=h.SRC, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         universal_newlines=True, encoding="utf-8", errors="replace", env=env)
-    out, _ = proc.communicate(timeout=120)
+    try:
+        out, _ = proc.communicate(timeout=120)
+    except Exception:
+        # --self-test is a short-lived process: one that hangs must not be left behind
+        # for the error that the timeout raises
+        h.kill_tree(proc)
+        proc.wait()
+        raise
     return proc.returncode, out
 
 

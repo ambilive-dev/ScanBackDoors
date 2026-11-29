@@ -368,7 +368,12 @@ class BenchmarkTest(unittest.TestCase):
         proc = subprocess.Popen(cmd, cwd=h.REPO, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, universal_newlines=True,
                                 encoding="utf-8", errors="replace")
-        out, _ = proc.communicate(timeout=1800)
+        try:
+            out, _ = proc.communicate(timeout=1800)
+        except Exception:
+            h.kill_tree(proc)          # a benchmark that outran its timeout must not keep
+            proc.wait()                # burning a machine behind the failure it raised
+            raise
         return proc.returncode, out
 
     def test_the_smallest_run_produces_a_record_that_explains_itself(self):
@@ -457,7 +462,12 @@ class CoverageToolTest(unittest.TestCase):
                                  "--report-only"], cwd=h.REPO, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, universal_newlines=True,
                                 encoding="utf-8", errors="replace")
-        out, _ = proc.communicate(timeout=300)
+        try:
+            out, _ = proc.communicate(timeout=300)
+        except Exception:
+            h.kill_tree(proc)          # the same reason as in run_bench: no orphan on timeout
+            proc.wait()
+            raise
         self.assertEqual(proc.returncode, 2,
                          "data files written next to fixture trees are scanned as files "
                          "of the site: %s" % out)

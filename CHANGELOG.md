@@ -277,6 +277,22 @@ release is a tag with that number.
    leaves out `tests/`, `benchmarks/` and `.github/`; the dependabot file names exactly
    the three ecosystems, caps each queue, schedules each one weekly, and keeps its hands
    off the promised floors.
+ - **`tests/harness.py` stopped leaving GUI servers behind.** `Gui.start()` waits for
+   `/api/ping` on the port the test *asked for*, so a server that had to move elsewhere made it
+   raise after its 40-second wait - and because the raise happens inside `__enter__`,
+   `with h.Gui(home) as gui:` never ran `__exit__`. Windows reserves wide port ranges on one
+   operator's machine (the GUI's own default 8765 cannot be bound there at all), so this is not
+   hypothetical: one run ended with 34 orphaned servers, each holding a port for the rest of the
+   session, and the next run fails for reasons that have nothing to do with what it tests.
+   `start()` now ends the child it could not reach and names the port the server really served;
+   `stop()` posts `/api/shutdown` to the port the banner reported instead of the one that was
+   requested, since asking the requested one could only reach another test's GUI; the kill step
+   ends the whole tree, so a scan job that was still running goes with its GUI instead of
+   becoming the next orphan; `_reap_guis()` clears whatever is still alive at interpreter exit.
+   The same leak - `communicate(timeout=…)` raising without killing - is closed in
+   `test_gui_port.GuiProc.run_once`, in `test_gui_doctor.run_doctor`, and in the two long runs of
+   `test_ci_and_bench.py`, one of which waits 1800 seconds for a benchmark. Test:
+   `AbandonedStartupTest` - a GUI that never answers the requested port is not left running.
 
 ## v3.4 — 2026-11-29
 - **The Russian reference stopped lagging the English one, and CI now watches it.**

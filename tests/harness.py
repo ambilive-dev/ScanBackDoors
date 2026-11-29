@@ -7,9 +7,11 @@ tools is imported, so the tests keep working when the tools are refactored - and
 they also cover argument parsing, exit codes and the report files.
 """
 
+import atexit
 import hashlib
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -232,14 +234,63 @@ def free_port():
         s.close()
 
 
+# Gui objects whose server is running and was never stopped. See _reap_guis().
+_LIVE = set()
+
+
+def kill_tree(proc):
+    """End a process together with everything it started.
+
+    Killing the GUI alone is not always enough: a scan job that was still running is a
+    child of it (and with --workers a whole family), and a child does not die with its
+    parent here - it would be the next orphan holding files and CPU. This is the same
+    step the GUI itself takes for the scanner it runs (kill_tree in the GUI).
+    """
+    if proc is None or proc.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.call(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+    if proc.poll() is None:
+        proc.kill()
+
+
+def _reap_guis():
+    """Last safety net: a test session must not end holding ports.
+
+    A GUI server is a subprocess, so it outlives the test that started it as soon as
+    one code path forgets to stop it - a failed start(), an assertion between start and
+    stop, a Ctrl-C. Each one keeps 127.0.0.1:port busy for the rest of the developer's
+    session, and the next run then finds its own default port taken. This runs at
+    interpreter exit for whatever is still on the list.
+    """
+    for gui in list(_LIVE):
+        try:
+            gui.stop(ask=False)
+        except Exception:
+            pass
+
+
+atexit.register(_reap_guis)
+
+
 class Gui(object):
     """The GUI as a subprocess on a private port with a private settings file.
 
     HOME/USERPROFILE are redirected into a temporary directory, so a test run can
     never read or overwrite the developer's real ~/.scan_backdoors_gui.json.
+
+    A started server is always taken back: stop() does it on the normal path, start()
+    does it when it gives up waiting, and _reap_guis() catches anything that reached
+    neither. That matters because a GUI left running keeps a port, and the GUI's own
+    port fallback then moves the *next* server somewhere the harness cannot find it.
     """
 
     HEADER = {"Content-Type": "application/json", "X-Requested-With": "scan-backdoors-gui"}
+    BANNER = re.compile(r"Open in your browser: http://127\.0\.0\.1:(\d+)/")
 
     def __init__(self, home, port=None):
         self.home = os.path.abspath(home)
@@ -264,13 +315,27 @@ class Gui(object):
         deadline = time.time() + wait
         while time.time() < deadline:
             if self.proc.poll() is not None:
+                self._close_pipe()
                 raise RuntimeError("the GUI exited at once: %s" % (self.log() or "no output"))
             try:
                 self.api("GET", "/api/ping")
+                _LIVE.add(self)
                 return self
             except Exception:
                 time.sleep(0.25)
-        raise RuntimeError("the GUI did not answer on port %d within %ds" % (self.port, wait))
+        # A server that answers nothing on the port it was asked for is almost always one
+        # that moved on: --port N comes up as N+k whenever Windows refuses N (it reserves
+        # wide ranges here) or another process holds it. Giving up must not leave it
+        # running: it keeps that port for the rest of the session, and every later run
+        # then fails for a reason that has nothing to do with what it is testing.
+        served = self.served_port()
+        detail = "the GUI did not answer on port %d within %ds" % (self.port, wait)
+        if served and served != self.port:
+            detail += " (it listens on %d instead)" % served
+        # ask only when the banner names a port: the polite request has to reach this
+        # server, and it is the GUI's own exit path that stops a running scan job first
+        self.stop(ask=bool(served))
+        raise RuntimeError(detail)
 
     def _pump(self):
         try:
@@ -282,21 +347,38 @@ class Gui(object):
     def log(self):
         return "\n".join(getattr(self, "_lines", []))
 
-    def stop(self):
-        if not self.proc or self.proc.poll() is not None:
-            self._close_pipe()
-            return
-        try:
-            self.api("POST", "/api/shutdown", {})
-        except Exception:
-            pass
-        for _ in range(40):
-            if self.proc.poll() is not None:
-                break
-            time.sleep(0.25)
-        if self.proc.poll() is None:
-            self.proc.kill()
-        self.proc.wait()
+    def served_port(self):
+        """The port the server itself says it listens on: the requested one, or the one
+        it fell back to. Everything addressed at the GUI (ping, shutdown) has to use it,
+        because self.port is only what the test asked for."""
+        for line in getattr(self, "_lines", []):
+            match = self.BANNER.search(line)
+            if match:
+                return int(match.group(1))
+        return None
+
+    def stop(self, ask=True):
+        """Make sure the server is gone: ask it to quit, kill it if asking does not work.
+
+        `ask=False` skips the request and the ten seconds of waiting for it, for a server
+        that never got a port at all: there is nothing to ask, and the address in self.port
+        belongs to whoever else listens there.
+        """
+        _LIVE.discard(self)
+        proc = self.proc
+        if proc is not None and ask and proc.poll() is None:
+            try:
+                self.api("POST", "/api/shutdown", {}, port=self.served_port())
+            except Exception:
+                pass
+            for _ in range(40):
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.25)
+        if proc is not None:
+            if proc.poll() is None:
+                kill_tree(proc)
+            proc.wait()
         self._close_pipe()
 
     def _close_pipe(self):
@@ -314,12 +396,14 @@ class Gui(object):
         return False
 
     # -- HTTP --------------------------------------------------------------
-    def api(self, method, path, body=None, raw=False, headers=None):
+    def api(self, method, path, body=None, raw=False, headers=None, port=None):
+        """Call the server. `port` defaults to the one this object was asked to use;
+        stop() passes the one the banner reported instead."""
         from urllib.error import HTTPError
         from urllib.request import Request, urlopen
         heads = dict(self.HEADER)
         heads.update(headers or {})
-        req = Request("http://127.0.0.1:%d%s" % (self.port, path),
+        req = Request("http://127.0.0.1:%d%s" % (port or self.port, path),
                       data=(json.dumps(body).encode("utf-8") if body is not None else None),
                       headers=heads, method=method)
         try:

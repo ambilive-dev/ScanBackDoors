@@ -64,7 +64,14 @@ class GuiProc(object):
             [h.PYTHON, "-u", h.tool_path("scan_backdoors_gui.py")] + [str(a) for a in args],
             cwd=h.SRC, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             universal_newlines=True, encoding="utf-8", errors="replace", env=env)
-        out, _ = proc.communicate(timeout=60)
+        try:
+            out, _ = proc.communicate(timeout=60)
+        except Exception:
+            # a GUI that will not exit by itself is not allowed to survive the test that
+            # was waiting for it: kill it (and its scan job) before the error travels up
+            h.kill_tree(proc)
+            proc.wait()
+            raise
         return proc.returncode, out or ""
 
     def _pump(self):
@@ -226,6 +233,45 @@ class FailurePathTest(unittest.TestCase):
             gui.shutdown()
             for s in hold:
                 s.close()
+
+
+class AbandonedStartupTest(unittest.TestCase):
+    """A server the harness could not reach must not stay running behind it.
+
+    harness.Gui.start() waits for /api/ping on the port it *asked for*, so a GUI that had
+    to move to another one - which this file's other tests do on purpose, and which a
+    busy machine does by itself whenever Windows refuses the requested port - makes
+    start() raise. And `with h.Gui(home) as gui:` does not clean up in that case:
+    __enter__ is what raised, so __exit__ never runs. Every abandoned start used to
+    leave one server holding a port for the rest of the session, dozens by the end of a
+    loaded run, and the next run then failed for reasons that had nothing to do with it.
+    """
+
+    def test_a_gui_that_never_answers_the_requested_port_is_not_left_running(self):
+        hold = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        hold.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            # bound and deliberately never listen()ed on: the GUI cannot take the port,
+            # and a connect attempt is refused immediately instead of hanging the wait
+            hold.bind(("127.0.0.1", 0))
+        except OSError:
+            hold.close()
+            self.skipTest("cannot hold a port to make the requested one unusable")
+        busy = hold.getsockname()[1]
+        home = h.workdir("sbd-gui-port-")
+        gui = h.Gui(home, port=busy)
+        try:
+            with self.assertRaises(RuntimeError) as caught:
+                gui.start(wait=8)
+            self.assertIsNotNone(
+                gui.proc.poll(),
+                "the GUI is still running after start() gave up: pid %d holds the port it "
+                "fell back to, and the harness reported %s" % (gui.proc.pid, caught.exception))
+        finally:
+            hold.close()
+            if gui.proc is not None and gui.proc.poll() is None:   # the fix should prevent this
+                h.kill_tree(gui.proc)
+                gui.proc.wait()
 
 
 if __name__ == "__main__":
