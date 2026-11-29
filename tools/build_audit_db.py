@@ -26,9 +26,10 @@ Actions, each only when asked for:
                         join key.
     --import-joomla     the answered file -> cached Joomla entries; a row whose join
                         key or version is not usable is refused out loud.
-    --build             turn the cache into vulnerabilities.json (schema 2) - the
-                        local database engines/vuln_engine.py reads - and run the
-                        result through that same engine's loader before calling it
+    --build             turn the cache into vulnerabilities.json (schema 3) - the
+                        local database engines/vuln_engine.py reads - declaring in its
+                        `covers` which (cms, kind) pairs the cache really holds, and run
+                        the result through that same engine's loader before calling it
                         done.
 
     python3 tools/build_audit_db.py --workdir ../audit-cache --fetch
@@ -303,7 +304,31 @@ def fetch_workdir(workdir, apikey, since=0, limit=0, sleep=0.15, refresh=False,
 # ---------------------------------------------------------------------------
 
 JOOMLA_KINDS = ("core", "component", "module", "plugin", "template")
+WP_KINDS = ("core", "plugin", "theme")
 FAMILIES = ("wordpress", "joomla")
+
+
+def declared_coverage(families, paths, entries):
+    """The `covers` claim this build can honestly make (schema 3).
+
+    Not "every CVE of these CMSes" - nobody may say that. It names the (cms, kind) pairs
+    the contour really filled: the WordPress kinds whose index and answers are in the cache,
+    and for Joomla the kinds a human answered on the worksheet, because the VEL feed carries
+    no folder name and no kind of its own. `engines/vuln_engine.py` reads this and can then
+    say out loud that a kind the file does not name was never looked at.
+    """
+    cover = {}
+    if "wordpress" in families:
+        kinds = [kind for kind in WP_KINDS
+                 if os.path.isdir(paths[kind]) and os.listdir(paths[kind])]
+        if kinds:
+            cover["wordpress"] = kinds
+    if "joomla" in families:
+        kinds = sorted({str(e.get("type") or "") for e in entries} - {""})
+        kinds = [kind for kind in kinds if kind in JOOMLA_KINDS]
+        if kinds:
+            cover["joomla"] = kinds
+    return cover
 
 
 def picked_families(only, paths, say=print):
@@ -739,13 +764,16 @@ def build_database(workdir, out_path, generated=None, allow_partial=False, compa
     readme = README_NOTE
     uncovered = sorted(set(FAMILIES) - set(families))
     if uncovered:
-        readme += (" This file covers %s only: %s was never fetched, so a %s component "
-                   "has no verdict here rather than a clean one."
+        readme += (" This file covers %s only (its `covers` says the same where a program "
+                   "reads it): %s was never fetched, so a %s component has no verdict here "
+                   "rather than a clean one."
                    % ("/".join(sorted(families)), " and ".join(uncovered),
                       "/".join(uncovered)))
-    doc = {"schema": 2,
+    cover = declared_coverage(families, paths, ordered)
+    doc = {"schema": 3,
            "generated": generated or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "_readme": readme,
+           "covers": cover,
            "entries": ordered}
     text = json.dumps(doc, indent=None if compact else 2, sort_keys=True, ensure_ascii=True)
     if len(text.encode("utf-8")) > vuln_engine.DB_MAX_BYTES:
@@ -770,6 +798,8 @@ def build_database(workdir, out_path, generated=None, allow_partial=False, compa
         "loader accepted %d, skipped %d, failed sources %d"
         % (out_path, len(ordered), os.path.getsize(out_path), vuln_engine.DB_MAX_BYTES,
            len(accepted), len(skipped), len(failures)))
+    say("covers: %s" % (", ".join("%s %s" % (cms, "/".join(cover[cms])) for cms in sorted(cover))
+                        or "nothing - a family this file does not name is not judged"))
     for line in skipped[:10]:
         say("  skipped entry: %s" % line)
     for line in real_problems[:10]:

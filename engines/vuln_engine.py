@@ -3,10 +3,9 @@
 
 Two sources, one result type:
 
-* a local database (`vulnerabilities.json` in the data folder, schema 2) - the
+* a local database (`vulnerabilities.json` in the data folder, schema 3) - the
   only source in an offline run, and the one that keeps Joomla extensions covered
-  at all (there is no free machine-readable feed for them [ПРОВЕРИТЬ:
-  vel.joomla.org]);
+  at all;
 * the WPVulnerability service through engines/cms_api.py, one request per
   component slug, only when the user asked for it with ``--online``. That request
   tells a third party which CMS, plugins and themes this site runs: the caller
@@ -47,6 +46,16 @@ CVE_RE = re.compile(r"\A(CVE-\d{4}-\d{4,19}|[A-Za-z0-9][A-Za-z0-9._-]{1,63})\Z")
 COMPONENT_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._+-]{0,99}\Z")
 KINDS = ("core", "plugin", "theme", "mu-plugin", "component", "module", "template")
 
+# Schema 3 adds one document-level field, `covers`: the (cms, kinds) the database
+# was actually built for. Schema 2 files still load - a file that predates the field
+# cannot be asked for a promise it never made - but only schema 3 can answer "does
+# this database judge Joomla at all?", which is the difference between "clean" and
+# "never looked" for a reader of the report (the owner's decision of 2026-11-29,
+# docs/OPEN_QUESTIONS.md #16).
+SCHEMA_VERSION = 3
+SUPPORTED_SCHEMAS = (2, 3)
+COVERED_CMS = ("wordpress", "joomla")
+
 # The record type. `path` is site-relative (where the component lives), never a
 # line number: an outdated plugin is not a file to quarantine.
 VULN_FIELDS = ("cve", "cms", "type", "component", "component_version", "version_source",
@@ -62,15 +71,83 @@ _STALE_DAYS = 90
 
 def db_template():
     """What an empty local database looks like (written as a starting point)."""
-    return {"schema": 2, "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    return {"schema": SCHEMA_VERSION,
+            "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "_readme": "Vulnerabilities of CMS components, matched locally against the "
                        "inventory. Entries are data a human reviewed: 'cms' is wordpress "
                        "or joomla, 'type' is core|plugin|theme|mu-plugin|component|module|"
                        "template, 'component' is the slug or directory name, 'affected' is "
                        "a list of {introduced, fixed, last_affected} ranges (introduced is "
                        "inclusive, fixed is the first version that is no longer affected). "
+                       "'covers' says which cms and kinds this file was built for - a kind "
+                       "it does not name is not judged, which is not the same as clean. "
                        "Nothing is fetched automatically: an entry here is a claim.",
+            "covers": {},
             "entries": []}
+
+
+def _clean_coverage(value):
+    """A document's `covers` -> {cms: [kinds]}; {} when it is absent or not believable.
+
+    A coverage claim the reader cannot parse must not become a coverage claim of a
+    different shape: it becomes no claim, and the report says the file declares nothing."""
+    if not isinstance(value, dict):
+        return {}
+    out = {}
+    for cms, kinds in value.items():
+        if cms not in COVERED_CMS or not isinstance(kinds, list):
+            continue
+        clean = sorted({str(k) for k in kinds if k in KINDS})
+        if clean:
+            out[cms] = clean
+    return out
+
+
+def coverage_note(path, inventory):
+    """The one thing the entry list cannot say: what this database never looked at.
+
+    A component with no record and a family the file never held print the same way, so
+    the file has to declare its own scope. Schema 3 does that in `covers`; schema 2 has
+    no such field, and for a database that does hold entries that silence is worth one
+    line of its own. Never raises: whatever is wrong with the file, `load_database`
+    already said it, and a second error line here would only bury the first.
+    """
+    try:
+        if os.path.getsize(path) > DB_MAX_BYTES:
+            return []
+        with io.open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(doc, dict):
+        return []
+    declared = _clean_coverage(doc.get("covers"))
+    if not declared:
+        if doc.get("schema") == 2 and doc.get("entries"):
+            return ["the local database is schema 2, so it cannot say which CMSes it was "
+                    "built for: a family it never held reads here exactly like a clean one "
+                    "(schema 3 carries that claim as `covers`)"]
+        return []
+    asked = {}
+    cms = (inventory or {}).get("cms")
+    if cms in COVERED_CMS:
+        # the audit judges the CMS's own version even though no inventory lists the CMS as
+        # a component, so the claim has to answer for that component too
+        asked[(cms, "core")] = asked.get((cms, "core"), 0) + 1
+    for comp in (inventory or {}).get("components") or []:
+        pair = (comp.get("cms"), comp.get("type"))
+        if pair[0] in COVERED_CMS and pair[1] in KINDS:
+            asked[pair] = asked.get(pair, 0) + 1
+    gaps = []
+    for (cms, kind) in sorted(asked):
+        if kind in declared.get(cms, []):
+            continue
+        gaps.append("%s/%s (%d component(s))" % (cms, kind, asked[(cms, kind)]))
+    if not gaps:
+        return []
+    covers = ", ".join("%s %s" % (cms, "/".join(declared[cms])) for cms in sorted(declared))
+    return ["the local database was built for %s; %s get no verdict from it, and no verdict "
+            "is not the same as a clean one" % (covers, " and ".join(gaps))]
 
 
 def load_database(path):
@@ -91,13 +168,17 @@ def load_database(path):
         return [], ["cannot read the local database: %s" % type(exc).__name__]
     except ValueError:
         return [], ["the local database is not JSON"]
-    if not isinstance(doc, dict) or doc.get("schema") != 2:
-        return [], ["the local database is not schema 2 (found %r)"
-                    % (doc.get("schema") if isinstance(doc, dict) else "not an object",)]
+    if not isinstance(doc, dict) or doc.get("schema") not in SUPPORTED_SCHEMAS:
+        return [], ["the local database is not schema %s (found %r)"
+                    % (" or ".join(str(s) for s in SUPPORTED_SCHEMAS),
+                       doc.get("schema") if isinstance(doc, dict) else "not an object",)]
     raw = doc.get("entries")
     if not isinstance(raw, list):
         return [], ["the local database has no list of entries"]
     problems = []
+    if doc.get("covers") and not _clean_coverage(doc.get("covers")):
+        problems.append("its `covers` says nothing usable (%s): the file is read as "
+                        "declaring no coverage at all" % _brief(doc.get("covers")))
     generated = doc.get("generated") or ""
     if generated:
         try:

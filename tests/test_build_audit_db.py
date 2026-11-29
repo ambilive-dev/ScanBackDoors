@@ -149,9 +149,13 @@ class BuildTest(CacheTestCase):
         accepted, problems = vuln_engine.load_database(out)
         self.assertEqual(problems, [], "the consumer's loader found issues: %s" % problems)
         doc = self.read_json(out)
-        self.assertEqual(doc["schema"], 2)
+        self.assertEqual(doc["schema"], 3)
         self.assertEqual(doc["generated"], "2026-11-29T00:00:00Z")
         self.assertEqual(len(accepted), len(doc["entries"]))
+        self.assertEqual(doc["covers"], {"wordpress": ["core", "plugin", "theme"]},
+                         "the cache held all three WordPress kinds, so the file may say so")
+        self.assertIn("`covers`", doc["_readme"],
+                      "the prose and the field a program reads must not drift apart")
 
     def test_ranges_carry_what_the_operators_claim(self):
         rc, out, log = self.build()
@@ -614,6 +618,21 @@ class JoomlaImportTest(JoomlaTestCase):
         self.assertEqual(entry["affected"],
                          [{"introduced": "5.1.3", "last_affected": "5.1.3", "fixed": "5.1.4"}])
         self.assertEqual(entry["source"], "joomla-vel")
+
+    def test_the_built_file_claims_only_the_joomla_kinds_a_human_answered(self):
+        tsv = self.cache_plugin(
+            ("900", {"include": "y", "type": "component", "component": "com_easystore"}))
+        with redirect_stdout(io.StringIO()):
+            bd.joomla_import(self.wd, tsv)
+        out = os.path.join(self.wd, "vulnerabilities.json")
+        with redirect_stdout(io.StringIO()):
+            built = bd.build_database(self.wd, out, generated="2026-11-29T00:00:00Z")
+        self.assertEqual(built[0], 1)
+        doc = self.read_json(out)
+        self.assertEqual(doc["schema"], 3)
+        self.assertEqual(doc["covers"], {"joomla": ["component"]},
+                         "the claim names the one kind a human answered - VEL declares no "
+                         "kinds of its own, so a wider claim would be invented here")
 
     def test_a_row_with_a_guessed_join_key_or_version_is_refused_not_repaired(self):
         tsv = self.cache_plugin(

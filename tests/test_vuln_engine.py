@@ -54,7 +54,8 @@ def db_path(entries, name="vulns.json"):
 class DatabaseTest(unittest.TestCase):
     def test_the_template_is_a_valid_empty_database(self):
         doc = ve.db_template()
-        self.assertEqual(doc["schema"], 2)
+        self.assertEqual(doc["schema"], ve.SCHEMA_VERSION)
+        self.assertEqual(doc["covers"], {})
         self.assertEqual(doc["entries"], [])
 
     def test_a_missing_file_is_a_note_not_a_crash(self):
@@ -111,6 +112,72 @@ class DatabaseTest(unittest.TestCase):
         entries, problems = ve.load_database(path)
         self.assertEqual(entries, [])
         self.assertTrue(any("larger" in p for p in problems))
+
+
+class CoverageTest(unittest.TestCase):
+    """schema 3's `covers`: the file says which CMSes and kinds it was built for.
+
+    The owner bumped the schema on 2026-11-29 for one reason - a component with no record
+    and a family the database never fetched must stop looking the same in the report.
+    """
+
+    def db(self, entries, covers, schema=3):
+        path = os.path.join(h.workdir("vulndb-cov-"), "vulns.json")
+        with io.open(path, "w", encoding="utf-8") as fh:
+            json.dump({"schema": schema,
+                       "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                       "covers": covers, "entries": entries}, fh)
+        return path
+
+    def joomla_site(self, n=2):
+        return {"cms": "joomla", "components": [
+            component(slug="com_foo", cms="joomla", ctype="component",
+                      path="components/com_foo") for _ in range(n)]}
+
+    def test_a_wordpress_only_database_says_so_about_a_joomla_site(self):
+        path = self.db([entry()], {"wordpress": ["core", "plugin", "theme"]})
+        entries, problems = ve.load_database(path)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(problems, [], "a schema 3 file is a normal file too")
+        note = ve.coverage_note(path, self.joomla_site(2))
+        self.assertEqual(len(note), 1, note)
+        self.assertIn("wordpress core/plugin/theme", note[0])
+        self.assertIn("joomla/component (2 component(s))", note[0])
+        self.assertIn("joomla/core (1 component(s))", note[0],
+                      "the audit judges the CMS itself, so the claim has to cover it")
+        self.assertIn("not the same as a clean one", note[0])
+
+    def test_a_database_that_declares_both_families_is_quiet(self):
+        path = self.db([entry()], {"wordpress": ["core", "plugin", "theme"],
+                                   "joomla": ["core", "component"]})
+        self.assertEqual(ve.coverage_note(path, self.joomla_site()), [])
+
+    def test_a_kind_named_by_the_claim_is_not_reported_even_without_records(self):
+        """A plugin family with nothing in it was still looked at - that is the point."""
+        path = self.db([entry()], {"wordpress": ["core", "plugin"]})
+        self.assertEqual(ve.coverage_note(
+            path, {"cms": "wordpress", "components": [component()]}), [])
+
+    def test_a_schema_2_file_says_it_cannot_say(self):
+        note = ve.coverage_note(db_path([entry()]), self.joomla_site())
+        self.assertEqual(len(note), 1, note)
+        self.assertIn("schema 2", note[0])
+
+    def test_an_empty_database_stays_quiet_because_it_already_says_it_is_empty(self):
+        self.assertEqual(ve.coverage_note(self.db([], {}), self.joomla_site()), [])
+
+    def test_a_claim_that_cannot_be_read_is_read_as_no_claim(self):
+        path = self.db([entry()], {"drupal": ["core"], "wordpress": "plugin"})
+        _entries, problems = ve.load_database(path)
+        self.assertTrue(any("covers" in p for p in problems), problems)
+        self.assertEqual(ve.coverage_note(path, self.joomla_site()), [],
+                         "the loader already said it: a second line would bury the first")
+
+    def test_a_schema_the_loader_has_never_seen_is_refused(self):
+        path = self.db([entry()], {"wordpress": ["core"]}, schema=4)
+        entries, problems = ve.load_database(path)
+        self.assertEqual(entries, [])
+        self.assertTrue(any("schema" in p for p in problems), problems)
 
 
 class LocalAuditTest(unittest.TestCase):

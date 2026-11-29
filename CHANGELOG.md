@@ -5,6 +5,21 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **The local vulnerability database grew a `covers` field: schema 2 → 3.** A database
+   that never held Joomla and a Joomla site that happens to be clean used to print the
+   same thing, because "which CMSes does this file judge?" lived only in the file's own
+   `_readme` - prose the engine never reads. Schema 3 answers it as data: `covers` names
+   the (cms, kind) pairs the build really filled (for WordPress the kinds whose cache is
+   full, for Joomla exactly the kinds a human answered in the review sheet - VEL declares
+   no kinds of its own, so anything wider would be invented here). The scanner now
+   connects that claim to the inventory it is auditing and says the gap out loud -
+   `joomla/component (2 component(s)) and joomla/core (1 component(s)) get no verdict from
+   it, and no verdict is not the same as a clean one` - in the same notes the GUI shows.
+   **Schema 2 files still load**: a file written before the field cannot be asked for a
+   promise it never made, so an entry-carrying schema-2 database gets one honest line
+   saying it cannot say. A `covers` that cannot be parsed is read as "no declaration" and
+   named in the problems rather than quietly reinterpreted. Seven tests in
+   `CoverageTest` plus the two build assertions in `tests/test_build_audit_db.py`.
 - **`--fetch-kev`: the free source stopped paying for the expensive one's absence.**
    The CISA KEV catalog is CC0, needs no key and costs nothing, but it could only be
    refreshed inside `--fetch`, which refuses to start without the WPVulnerability bulk

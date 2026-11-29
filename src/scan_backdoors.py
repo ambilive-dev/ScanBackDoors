@@ -1933,6 +1933,7 @@ def run_cve_audit(inventory, client, db_path, integrity_report, notes, say, onli
     """Known vulnerabilities of the inventoried components, local first."""
     if os.path.isfile(db_path):
         entries, problems = vuln_api.load_database(db_path)
+        problems = list(problems) + vuln_api.coverage_note(db_path, inventory)
     else:
         entries, problems = [], ["the local vulnerability database is not installed (%s)" % db_path]
     for problem in problems:
@@ -2173,7 +2174,8 @@ def build_parser():
                          "--check-integrity/--audit-cve need; without it only the one-day cache and the "
                          "local database are used, and the scanner says what it could not check")
     ap.add_argument("--vuln-db",
-                    help="local vulnerability database (JSON, schema 2) for --audit-cve "
+                    help="local vulnerability database (JSON, schema 3; schema 2 files "
+                         "still load) for --audit-cve "
                          "(default: audit/vulnerabilities.json in the data folder)")
     ap.add_argument("--fail-on", choices=FAIL_ON_LEVELS,
                     help="exit code 4 when a vulnerability verdict reaches this severity; "
