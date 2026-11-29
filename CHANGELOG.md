@@ -5,6 +5,14 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **The updater's host allowlist did not know GitHub's current release-asset CDN.**
+   GitHub answers `github.com/…/releases/download/…` with a 302 to
+   `release-assets.githubusercontent.com`; `StrictRedirect` refused the hop — exactly
+   what it must do for any host it does not recognise — and the FIRST real download of
+   the project's own signed package (#13) came back as a refusal. The redirect target
+   was probed the same day and added to `ALLOWED_HOSTS`; a test pins the real hop
+   (a look-alike host stays refused). `objects.githubusercontent.com` remains allowed:
+   it is the older asset CDN name and both spellings still appear in the wild.
 - **Rule-package publication tooling: `tools/publish_rules.py` (OPEN_QUESTIONS #13).**
    The project's own signed channel gets its publisher side: identical rules always pack
    into a byte-identical zip (sorted members, fixed timestamps), so a published sha256

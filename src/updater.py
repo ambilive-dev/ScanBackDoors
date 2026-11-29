@@ -56,7 +56,12 @@ except ImportError:                         # a single uploaded file still has t
 # constants
 # ---------------------------------------------------------------------------
 
-ALLOWED_HOSTS = {"github.com", "codeload.github.com", "objects.githubusercontent.com"}
+ALLOWED_HOSTS = {"github.com", "codeload.github.com", "objects.githubusercontent.com",
+                 "release-assets.githubusercontent.com"}
+# release-assets.githubusercontent.com: probed 2026-11-29 - GitHub answers
+# /releases/download/... with a 302 to this host (the first real download of the
+# project's own package channel, OPEN_QUESTIONS #13). objects.githubusercontent.com
+# stays: it is the older asset CDN name and both spellings still appear in the wild.
 USER_AGENT = "ScanBackDoors-updater/" + VERSION
 MAX_DOWNLOAD = 300 * 1024 * 1024            # hard cap for one archive, bytes
 MAX_FILES = 20000                           # rule files in one archive

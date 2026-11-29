@@ -141,6 +141,20 @@ class UrlPolicyTest(unittest.TestCase):
         self.assertIsNone(handler.redirect_request(None, None, 302, "Found", {},
                                                    "http://github.com/x.zip"))
 
+    def test_githubs_real_release_cdn_is_on_the_allowlist(self):
+        # probed 2026-11-29: github.com/releases/download/... answers 302 -> this host;
+        # a first real channel download refused it, which is how the stale name was found
+        up.check_url("https://release-assets.githubusercontent.com/github-production-release-asset/x")
+        import urllib.request
+        req = urllib.request.Request("https://github.com/o/r/releases/download/rules-1/rules.zip")
+        handler = up.StrictRedirect(up.ALLOWED_HOSTS)
+        got = handler.redirect_request(req, None, 302, "Found", {},
+                                       "https://release-assets.githubusercontent.com/x.zip")
+        self.assertIsNotNone(got)
+        # and a look-alike stays refused
+        with self.assertRaises(up.UpdateError):
+            up.check_url("https://release-assets-githubusercontent.com.example.net/x")
+
     def test_masking_hides_secrets_from_the_log(self):
         m = up.mask_url("https://user:pw@github.com/x?access_token=SECRET&keep=1")
         self.assertNotIn("SECRET", m)
