@@ -1255,9 +1255,26 @@ def fmt_time(ts):
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
 
 
+_CSV_FORMULA_LEAD = ("=", "+", "-", "@")
+_CSV_LEADING_JUNK_RE = re.compile(r"^[ \t\r\n\x00-\x1f]+")
+
+
 def csv_safe(v):
+    """Neutralise spreadsheet formula injection (CWE-1236) in a CSV cell.
+
+    A cell that begins with = + - @ is a formula to Excel and to LibreOffice. The
+    quote is the answer, and looking at the first character alone is not enough:
+    both readers strip leading blanks, tabs and control characters before they
+    decide what a cell is, so "  =cmd|..." is the same attack with the same
+    outcome. Paths and snippets come from a compromised site, so this is a
+    hostile string on its way into a spreadsheet an analyst will open.
+    """
     v = "" if v is None else str(v)
-    return "'" + v if v[:1] in ("=", "+", "-", "@") else v
+    if v[:1] in _CSV_FORMULA_LEAD:
+        return "'" + v
+    if _CSV_LEADING_JUNK_RE.sub("", v)[:1] in _CSV_FORMULA_LEAD:
+        return "'" + v
+    return v
 
 
 # The vulnerability section/columns. Deliberately not the columns of the findings
@@ -2265,11 +2282,16 @@ def main(argv=None):
         if build_yara_engine is None:
             print("YARA: this build has no engines/ package - the YARA engine is unavailable")
             return 1
+        yara_skipped = []
         try:
-            yara_files = collect_rule_files(args.yara_rules)
+            yara_files = collect_rule_files(args.yara_rules, skipped=yara_skipped)
         except ValueError as e:
+            for msg in yara_skipped:            # a rule file that was not taken is named too
+                print("YARA:", msg)
             print("YARA:", e)
             return 1
+        for msg in yara_skipped:
+            print("YARA:", msg)
         cache_dir = "" if args.no_yara_cache else (args.yara_cache or default_yarac_dir())
         if cache_dir and not args.yara_cache and migrate_yarac_cache():
             print("YARA: the compiled-rule cache moved to %s" % cache_dir)

@@ -16,6 +16,7 @@ engines/yara_check.py, so the tests that install a release need yara-python
 """
 
 import base64
+import contextlib
 import hashlib
 import io
 import json
@@ -596,6 +597,40 @@ class UpstreamTest(unittest.TestCase):
                          "every rule keeps the name of the source it came from")
         self.assertIn(MARK, got["alpha_a.yar"])
         self.assertIn(MARK_B, got["beta_b.yar"])
+
+    def test_a_partial_sync_exits_with_the_partial_code(self):
+        """TZ v2 7.6/7.8: v1 always exited 0, so a failed source was invisible to CI.
+        The channel itself is covered above in-process; this is main() with argv, i.e.
+        the code a caller really sees. Only the network is replaced, as everywhere
+        in this file - and the channel seam has to be patched rather than
+        updater.download, because that default argument is bound at definition time."""
+        by_repo = {"acme/alpha": self.archive("acme/alpha", {"a.yar": RULE}),
+                   "acme/beta": self.archive("acme/beta", {"b.yar": rule_with(MARK_B)})}
+        store = self.store_with([self.source("alpha"), self.source("beta")], by_repo)
+        net = FakeNetwork(by_repo, failing=["acme/beta"])
+        real_channel = up.channel_upstream
+
+        def with_fake_network(store_, only, allow_unverified, log_lines, _download=None,
+                              require=False):
+            return real_channel(store_, only, allow_unverified, log_lines,
+                                _download=net, require=require)
+
+        up.channel_upstream = with_fake_network
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                code = up.main(["--update-from-upstream",
+                                "--data-dir", os.path.dirname(store.root)])
+        finally:
+            up.channel_upstream = real_channel
+
+        self.assertEqual(code, up.EXIT_PARTIAL, out.getvalue())
+        self.assertIn("FAILED source beta", out.getvalue())
+        self.assertIn("PARTIAL", out.getvalue())
+        with io.open(store.manifest, encoding="utf-8") as f:
+            manifest = json.load(f)
+        self.assertEqual([s["source"] for s in manifest["failed"]], ["beta"])
+        self.assertIsNotNone(store.active(), "the source that did work stays installed")
 
     def test_the_pinned_hash_is_rechecked_on_every_sync(self):
         by_repo = {"acme/alpha": self.archive("acme/alpha", {"a.yar": RULE})}

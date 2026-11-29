@@ -5,6 +5,39 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **Three small defects found by the acceptance review, and the tests that were
+   missing around them.**
+  * `csv_safe()` looked only at the first character of a cell, so ` =cmd|...` -
+    a formula with a space or a tab in front of it - reached the CSV report
+    unquoted. Excel and LibreOffice strip that whitespace before deciding what a
+    cell is, so it is the same attack; the check now looks at the first character
+    that is not a blank, a tab or a control character (CWE-1236, TZ v2 §10).
+  * A symbolic link with a `.yar` extension was compiled like any other rule
+    file, so the rules that ran could be files nobody had put in the rules
+    folder. Symbolic links are now never compiled - neither as the `--yara-rules`
+    path nor as an entry of it - and every file not taken is printed, because
+    this scanner does not drop inputs silently (TZ v2 §6.4 asked for the test).
+  * The "manifest larger than N bytes" refusal in the inventory was unreachable
+    code: the reader truncates to the limit, so an oversized Joomla manifest was
+    reported as "XML is not parseable" and sent the reader hunting for broken XML
+    instead of a big one. The reason is now the truth.
+  * `actions/upload-artifact` was pinned once as `# v7.0.2` and once as
+    `# v7.0.1` for the same SHA; the tag is v7.0.2 (checked against the
+    repository's tag list). The whole point of pinning is that the comment is
+    true.
+- **The test gaps the acceptance review listed under TZ v2 §6.4, §7.7 and §8.6
+   are closed (20 tests).** The updater's partial-update exit code 3 is now
+   asserted through `main()` with argv, not only in-process (v1 always exited 0,
+   which is the failure TZ v2 §7.6 exists to prevent); the rule-file limits
+   (256 files, 8 MiB) have tests; a worker with `--workers 2` is proven to build
+   its own YARA engine; a baseline match is proven to answer before the content
+   engines are asked, with the contrast case so the test cannot pass for the
+   wrong reason; the `.yarac` key is proven to change when a rule is removed and
+   when `yara-python` is a different build; an engine that throws costs one file
+   and not the run; an audit finding now has a SARIF test (`ruleId` = CVE-ID, a
+   site-relative `uri`, never an absolute path); and CSV/XLSX formula injection is
+   tested through a real report, including that the XLSX never emits a formula
+   cell.
 - **Joomla's own core is now audited as a component.** `--audit-cve` injected a `core`
    component for WordPress only, so a local entry about Joomla itself could never be
    reached by the join key `(cms, type, component)` no matter what the database held:

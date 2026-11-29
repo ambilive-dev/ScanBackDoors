@@ -141,7 +141,10 @@ def _safe_xml_root(path):
     docstring) and anything bigger than XML_LIMIT.
     """
     from xml.etree import ElementTree
-    data = _open_read(path, XML_LIMIT)
+    # one byte more than the limit is read on purpose: that is how an oversized
+    # manifest is told apart from a merely broken one (see the acceptance act,
+    # finding 1 - a truncated file used to be reported as "not parseable")
+    data = _open_read(path, XML_LIMIT + 1)
     if data is None:
         raise InventoryAborted("unreadable")
     if len(data) > XML_LIMIT:

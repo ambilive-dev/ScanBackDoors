@@ -7,10 +7,14 @@ import json
 import os
 import sys
 import unittest
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness as h  # noqa: E402
 import fixtures_sites as fx  # noqa: E402
+
+sys.path.insert(0, h.SRC)
+import scan_backdoors as sb  # noqa: E402
 
 
 def load_json(path):
@@ -151,6 +155,63 @@ class WhitelistBehaviourTest(unittest.TestCase):
         _res, report = h.scan(self.site, "--whitelist", wl)
         key = target.lower().replace("\\", "/")
         self.assertNotIn(key, set(h.findings_by_path(report)))
+
+
+class FormulaInjectionTest(unittest.TestCase):
+    """TZ v2 section 10 / CWE-1236, for both report formats.
+
+    What goes into a report is a compromised site's own file names and code
+    fragments, and an analyst opens the result in a spreadsheet: a cell that
+    begins with = + - @ - or with blanks in front of one - is a formula waiting
+    to be evaluated. CSV needs a quote; XLSX must stay an inline string.
+    """
+
+    LEADS = ["=1+1.php", "+1.php", "-1.php", "@1.php", "  =1+1.php", "\t=1+1.php",
+             "\r\n=1+1.php", "\x01=1+1.php"]
+    PAYLOAD = b"<?php system($_GET['c']); ?>\n"
+
+    @classmethod
+    def setUpClass(cls):
+        # A tab is not a legal character in a Windows file name, so the tab and
+        # control-character cases are covered by the unit test above only.
+        cls.site = h.workdir("sbd-formula-")
+        for name in ("=evil.php", "+plus.php", "-minus.php", "@at.php", " =space.php",
+                     "ordinary_clean.php"):
+            with open(os.path.join(cls.site, name), "wb") as fh:
+                fh.write(cls.PAYLOAD)
+
+    def test_a_cell_that_could_be_a_formula_gets_the_quote(self):
+        for value in self.LEADS:
+            self.assertTrue(sb.csv_safe(value).startswith("'"),
+                            "%r would reach a spreadsheet as a formula" % value)
+
+    def test_ordinary_text_is_left_alone(self):
+        for value in ("index.php", "wp-content/uploads/x.php", "a=1", "0", "",
+                      "1-2.php", "  indented but not a formula", "\ttext after a tab"):
+            self.assertFalse(sb.csv_safe(value).startswith("'"),
+                             "%r was mangled for no reason" % value)
+
+    def test_no_csv_cell_of_a_real_report_starts_as_a_formula(self):
+        csv_path = os.path.join(h.workdir("sbd-formula-csv-"), "r.csv")
+        h.run("scan_backdoors.py", [self.site, "--no-progress", "--csv", csv_path])
+        with io.open(csv_path, encoding="utf-8-sig", newline="") as fh:
+            rows = list(csv.reader(fh))
+        cells = [cell for row in rows[1:] for cell in row]
+        planted = [c for c in cells if "=evil.php" in c or "@at.php" in c or "=space.php" in c]
+        self.assertTrue(planted, "the planted files are not in the report: the test proves nothing")
+        offenders = [c for c in cells if c[:1] in ("=", "+", "-", "@")]
+        self.assertEqual(offenders, [], "csv_safe() let these through: %r" % offenders[:5])
+
+    def test_the_xlsx_report_contains_no_formula_cell(self):
+        xlsx = os.path.join(h.workdir("sbd-formula-xlsx-"), "r.xlsx")
+        h.run("scan_backdoors.py", [self.site, "--no-progress", "--xlsx", xlsx])
+        with zipfile.ZipFile(xlsx) as z:
+            sheets = [n for n in z.namelist() if n.startswith("xl/worksheets/")]
+            self.assertTrue(sheets, "no worksheets in the report")
+            blob = b"".join(z.read(name) for name in sheets)
+        self.assertIn(b"=evil.php", blob, "the planted file is missing: the test proves nothing")
+        self.assertNotIn(b"<f>", blob, "a value cell became a formula")
+        self.assertNotIn(b"<f ", blob, "a value cell became a formula")
 
 
 if __name__ == "__main__":

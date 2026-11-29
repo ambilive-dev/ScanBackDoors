@@ -69,16 +69,38 @@ def _forbid_include(identifier, namespace, filename):
                      "every .yar file must stand on its own")
 
 
-def collect_rule_files(source):
+def collect_rule_files(source, skipped=None):
     """--yara-rules value -> a deterministic list of rule file paths.
 
     A directory contributes its *.yar / *.yara files (non-recursive, sorted);
     a single file path is used as is. Anything else is a startup error.
+
+    A symbolic link is never compiled, whether it is the given path or an entry
+    of the folder: the rules that would run are then files the operator never
+    put in the rules folder, and a folder listing does not show them as rules.
+    `skipped` (an optional list) receives one line per entry not taken, because
+    a scanner of this project does not drop inputs silently.
     """
-    if os.path.isdir(source):
-        out = [os.path.join(source, n) for n in sorted(os.listdir(source))
-               if n.lower().endswith(YARA_EXTS)]
+    def _refuse(path, why):
+        if skipped is not None:
+            skipped.append("%s: %s - not compiled" % (path, why))
+
+    out = []
+    if os.path.islink(source):
+        _refuse(source, "a symbolic link: point --yara-rules at a real file or folder")
+    elif os.path.isdir(source):
+        for name in sorted(os.listdir(source)):
+            if not name.lower().endswith(YARA_EXTS):
+                continue
+            path = os.path.join(source, name)
+            if os.path.islink(path):
+                _refuse(path, "a symbolic link")
+                continue
+            out.append(path)
         if not out:
+            if skipped:
+                raise ValueError("the folder holds no rule file but only symbolic "
+                                 "links: %s" % source)
             raise ValueError("no .yar/.yara rule files in folder: %s" % source)
     elif os.path.isfile(source):
         out = [source]

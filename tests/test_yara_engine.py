@@ -15,6 +15,7 @@ that a default run - without any YARA flag - reports exactly what it
 reported before the engine existed.
 """
 
+import hashlib
 import os
 import sys
 import time
@@ -44,6 +45,26 @@ GOOD_RULE = ('rule SbProbeMarker {\n'
              '        $a\n'
              '}\n' % MARKER.decode())
 BAD_RULE = "rule Broken {\n    condition: this is not yara at all\n}\n"
+SECOND_RULE = ('rule SbProbeMarkerSecond {\n'
+               '    strings:\n        $a = "SBD_YARA_SECOND_MARKER_5566" ascii wide\n'
+               '    condition:\n        $a\n'
+               '}\n')
+
+
+class _OtherYara(object):
+    """The installed yara-python, seen under a different version string.
+
+    A .yarac is compiled bytecode: reusing one that another build produced is
+    exactly what the version inside the cache key exists to prevent.
+    """
+
+    __version__ = "0.0.0-not-the-installed-build"
+
+    def __init__(self):
+        self._real = _yara
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
 
 
 def write_site(files):
@@ -82,6 +103,98 @@ class EngineContract(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# which files --yara-rules is allowed to take. No yara-python is needed for
+# this: what may be compiled is decided before the library is imported, so
+# these run on the Python 3.6/3.8 legs too, where YARA is not installed.
+# ---------------------------------------------------------------------------
+
+class RuleCollection(unittest.TestCase):
+
+    INERT = "rule InertForCollectionTest { condition: false }\n"
+
+    def _folder(self, names, prefix="yq-collect-"):
+        d = h.workdir(prefix)
+        for n in names:
+            with open(os.path.join(d, n), "wb") as fh:
+                fh.write(self.INERT.encode("utf-8"))
+        return d
+
+    def _symlink_or_skip(self, target, link):
+        try:
+            os.symlink(target, link)
+        except (OSError, NotImplementedError) as exc:
+            raise unittest.SkipTest("this account cannot create symbolic links: %s" % exc)
+
+    def test_a_symlinked_rule_file_is_not_compiled_and_says_why(self):
+        folder = self._folder(["good.yar"])
+        elsewhere = os.path.join(h.workdir("yq-outside-"), "someone_elses.yar")
+        with open(elsewhere, "wb") as fh:
+            fh.write(b"rule NotYours { condition: false }\n")
+        self._symlink_or_skip(elsewhere, os.path.join(folder, "link.yar"))
+
+        skipped = []
+        got = [os.path.basename(p) for p in ye.collect_rule_files(folder, skipped=skipped)]
+        self.assertEqual(got, ["good.yar"],
+                         "the rules that run must be the files the operator put in the folder")
+        self.assertEqual(len(skipped), 1, "a skipped input has to be named, not dropped")
+        self.assertIn("link.yar", skipped[0])
+
+    def test_a_folder_holding_only_symlinks_is_a_startup_error(self):
+        folder = self._folder([], prefix="yq-links-only-")
+        self._symlink_or_skip(os.path.join(self._folder(["real.yar"]), "real.yar"),
+                              os.path.join(folder, "link.yar"))
+        with self.assertRaises(ValueError) as cm:
+            ye.collect_rule_files(folder, skipped=[])
+        self.assertIn("symbolic", str(cm.exception))
+
+    def test_the_rules_path_itself_may_not_be_a_symlink(self):
+        target = self._folder(["real.yar"])
+        link = os.path.join(h.workdir("yq-link-"), "rules")
+        self._symlink_or_skip(target, link)
+        skipped = []
+        self.assertEqual(ye.collect_rule_files(link, skipped=skipped), [])
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("symbolic link", skipped[0])
+
+    def test_the_symlink_branch_decides_even_where_links_cannot_be_created(self):
+        """The tests above need the privilege to create a link and skip on a plain
+        Windows account; the deciding branch must still be verified on every
+        platform, so it is verified against a stubbed islink as well."""
+        folder = self._folder(["good.yar", "link.yar"])
+        real_islink = os.path.islink
+        try:
+            os.path.islink = lambda path: path.endswith("link.yar")
+            skipped = []
+            got = [os.path.basename(p) for p in ye.collect_rule_files(folder, skipped=skipped)]
+            self.assertEqual(got, ["good.yar"])
+            self.assertEqual(len(skipped), 1)
+            self.assertIn("link.yar", skipped[0])
+
+            os.path.islink = lambda path: path == folder
+            skipped_from_root = []
+            self.assertEqual(ye.collect_rule_files(folder, skipped=skipped_from_root), [])
+        finally:
+            os.path.islink = real_islink
+        self.assertIn("symbolic link", skipped_from_root[0])
+
+    def test_too_many_rule_files_is_refused_before_compilation(self):
+        folder = self._folder(["r%02d.yar" % i for i in range(6)])
+        original = ye.MAX_RULE_FILES
+        try:
+            ye.MAX_RULE_FILES = 5
+            with self.assertRaises(ValueError) as cm:
+                ye.collect_rule_files(folder)
+        finally:
+            ye.MAX_RULE_FILES = original
+        self.assertIn("too many", str(cm.exception))
+
+    def test_the_documented_limits_are_the_ones_in_force(self):
+        # README states 256 files and 8 MiB; a silent change of either must fail here
+        self.assertEqual(ye.MAX_RULE_FILES, 256)
+        self.assertEqual(ye.MAX_RULE_FILE_SIZE, 8 * 1024 * 1024)
+
+
+# ---------------------------------------------------------------------------
 # unit level: the seam between scan_file/scan_batch and the engines
 # ---------------------------------------------------------------------------
 
@@ -113,9 +226,11 @@ class EngineWiring(unittest.TestCase):
 
     def setUp(self):
         self.site = write_site({"probe.txt": b"x " + MARKER + b" y\n",
-                                "clean.txt": b"nothing to see here\n"})
+                                "clean.txt": b"nothing to see here\n",
+                                "probe.php": b"<?php /* " + MARKER + b" */\n"})
         self.probe = os.path.join(self.site, "probe.txt")
         self.clean = os.path.join(self.site, "clean.txt")
+        self.php = os.path.join(self.site, "probe.php")
         self._real_get_engines = sb.get_engines
         self.addCleanup(self._restore)
 
@@ -156,6 +271,43 @@ class EngineWiring(unittest.TestCase):
         _res, counters = sb.scan_batch([self.probe, self.clean])
         self.assertNotIn("yara_ok", counters)
         self.assertNotIn("yara_gap", counters)
+
+    def test_a_baseline_match_answers_before_the_extra_engines_are_asked(self):
+        """TZ v2 6.4: an intact core file must not be re-judged by content engines."""
+        with open(self.php, "rb") as fh:
+            raw = fh.read()
+        cfg = _cfg(self.site)
+        cfg["baseline"] = {"probe.php": hashlib.sha256(raw).hexdigest()}
+        self._use([_StubEngine(hits=[(sb.SEV_CRIT, 1, "STUB: planted hit", "x", 7)])])
+        sb._init(cfg)
+        res, status = sb.scan_file(self.php)
+        self.assertEqual(status, "core_ok")
+        self.assertIsNone(res, "an identical core file produces no finding at all")
+
+    def test_the_same_file_does_reach_the_engines_without_a_baseline(self):
+        self._use([_StubEngine(hits=[(sb.SEV_CRIT, 1, "STUB: planted hit", "x", 7)])])
+        sb._init(_cfg(self.site))
+        res, status = sb.scan_file(self.php)
+        self.assertEqual(status, "scanned")
+        self.assertIn("STUB: planted hit", [hh[2] for hh in res["hits"]],
+                      "otherwise the test above would pass for the wrong reason")
+
+    def test_an_engine_that_throws_does_not_abort_the_scan(self):
+        # TZ v2 6.4. The engines themselves catch their own failures, so this is
+        # the belt: a defect in an engine costs one file, never the whole run.
+        class _Boom(object):
+            name, version, rules_count = "boom", "0", 0
+
+            def scan(self, ctx):
+                if ctx.name == "probe.txt":
+                    raise RuntimeError("the engine exploded")
+                return [], []
+
+        self._use([_Boom()])
+        sb._init(_cfg(self.site))
+        _results, counters = sb.scan_batch([self.probe, self.clean])
+        self.assertEqual(counters.get("error"), 1, "the failed file is counted, not lost")
+        self.assertEqual(counters.get("scanned"), 1, "the next file is scanned as usual")
 
 
 # ---------------------------------------------------------------------------
@@ -330,6 +482,50 @@ class YaraBuilder(unittest.TestCase):
         self.assertIsNotNone(eng3)
         self.assertEqual(problems3, [])
 
+    def _cached_names(self, rules_folder, cache):
+        eng, _problems = ye.build_yara_engine(self._sources(rules_folder), cache_dir=cache)
+        self.assertIsNotNone(eng)
+        return sorted(n for n in os.listdir(cache) if n.endswith(".yarac"))
+
+    def test_an_oversize_rule_file_is_skipped_and_named(self):
+        folder = write_rules({"big.yar": GOOD_RULE + "/* " + "f" * 4096 + " */\n",
+                              "good.yar": GOOD_RULE})
+        original = ye.MAX_RULE_FILE_SIZE
+        try:
+            ye.MAX_RULE_FILE_SIZE = 512
+            eng, problems = ye.build_yara_engine(self._sources(folder))
+        finally:
+            ye.MAX_RULE_FILE_SIZE = original
+        self.assertIsNotNone(eng, "one oversized file may not take the good rule with it")
+        self.assertEqual(eng.files_loaded, 1)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("big.yar", problems[0])
+        self.assertIn("rule-file limit", problems[0])
+
+    def test_the_cache_key_follows_the_rule_set(self):
+        folder = write_rules({"a.yar": GOOD_RULE, "b.yar": SECOND_RULE})
+        cache = os.path.join(h.workdir("yq-key-set-"), "c")
+        both = self._cached_names(folder, cache)
+        os.remove(os.path.join(folder, "b.yar"))
+        after = set(self._cached_names(folder, cache))       # the cache keeps its old entries
+        self.assertEqual(len(both), 1)
+        self.assertEqual(len(after - set(both)), 1,
+                         "removing a rule produced no new cache entry, so the cached "
+                         "ruleset that still contains it would have been reused")
+
+    def test_the_cache_key_follows_the_yara_version(self):
+        folder = write_rules({"a.yar": GOOD_RULE})
+        cache = os.path.join(h.workdir("yq-key-ver-"), "c")
+        installed = self._cached_names(folder, cache)
+        original = ye._import_yara
+        try:
+            ye._import_yara = lambda: _OtherYara()
+            other_build = self._cached_names(folder, cache)
+        finally:
+            ye._import_yara = original
+        self.assertNotEqual(installed, other_build,
+                            "a .yarac compiled by another yara-python build is not ours")
+
 
 # ---------------------------------------------------------------------------
 # CLI level
@@ -412,6 +608,25 @@ class YaraCliWithRules(unittest.TestCase):
         self.assertEqual(res.returncode, base.returncode)
         self.assertEqual(h.findings_by_path(base_report), h.findings_by_path(report))
         self.assertEqual(h.stats_of(report)["YARA: files scanned"], 2)
+
+    def test_a_worker_builds_its_own_yara_engine(self):
+        """TZ v2 6.4: a worker is a fresh process - it may not inherit the parent's
+        compiled rules, and nothing detects anything unless it builds them itself."""
+        site = write_site({"a/probe1.txt": b"x " + MARKER + b" y\n",
+                           "b/probe2.txt": b"x " + MARKER + b" y\n",
+                           "c/probe3.txt": b"x " + MARKER + b" y\n",
+                           "clean.txt": b"nothing to see here\n"})
+        rules = write_rules({"good.yar": GOOD_RULE})
+        res, report = h.scan(site, "--yara-rules", rules, "--yara-cache", self.cache,
+                             "--workers", "2")
+        self.assertEqual(res.returncode, 0, res.out)
+        self.assertEqual(h.stats_of(report)["YARA: files scanned"], 4,
+                         "that counter is only ever raised inside a scanning process")
+        found = h.findings_by_path(report)
+        probes = sorted(p for p in found if "probe" in p)
+        self.assertEqual(len(probes), 3,
+                         "a rule that fired in a worker must reach the parent's report: %s"
+                         % sorted(found))
 
 
 if __name__ == "__main__":

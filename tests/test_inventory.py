@@ -347,6 +347,24 @@ class JoomlaInventoryTest(unittest.TestCase):
             inv.XML_LIMIT = original
         self.assertEqual(comps["com_big"][0]["version"], "")
 
+    def test_an_oversized_manifest_names_the_size_as_the_reason(self):
+        """The refusal above used to be reported as "XML is not parseable": the reader
+        goes looking for a broken manifest while the truth is that it is a big one.
+        _open_read truncates to the limit, so the limit check has to read one more."""
+        site = make_site(joomla_tree(**{
+            "administrator/components/com_big/big.xml":
+                '<?xml version="1.0"?><extension><version>1.0</version><junk>' +
+                "x" * 4096 + "</junk></extension>"}))
+        path = os.path.join(site, "administrator", "components", "com_big", "big.xml")
+        original = inv.XML_LIMIT
+        try:
+            inv.XML_LIMIT = 256
+            with self.assertRaises(inv.InventoryAborted) as cm:
+                inv._safe_xml_root(path)
+        finally:
+            inv.XML_LIMIT = original
+        self.assertIn("larger than", str(cm.exception))
+
 
 class LimitsTest(unittest.TestCase):
     def test_component_count_is_capped(self):

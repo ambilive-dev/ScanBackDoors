@@ -307,6 +307,28 @@ class CveThroughTheCliTest(AuditCliCase):
         self.assertEqual(row["severity"], "critical")
         self.assertEqual(row["component_version"], "1.33.0")
 
+    def test_a_cve_becomes_a_sarif_result_named_by_its_cve_id(self):
+        """TZ v2 8.5: SARIF carries the CVE-ID as ruleId and locates the component by
+        its folder relative to the site - an absolute path must never be published."""
+        site = make_wp_site()
+        sarif = os.path.join(h.workdir("audit-sarif-"), "report.sarif")
+        code = sb.main([site, "--no-csv", "--no-progress", "--sarif", sarif,
+                        "--audit-cve", "--vuln-db", self._db()])
+        self.assertIn(code, (0, 2))
+        with io.open(sarif, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        results = [r for run in doc["runs"] for r in run["results"]]
+        mine = [r for r in results if r.get("ruleId") == "CVE-2023-4000"]
+        self.assertEqual(len(mine), 1, "the audit finding never reached SARIF: %r" % results)
+        self.assertEqual(mine[0]["level"], "error",
+                         "a CVSS 9.8 entry may not be reported as a note")
+        uri = mine[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        uri = uri.replace("\\", "/")
+        self.assertFalse(os.path.isabs(uri), "an absolute path was published: %s" % uri)
+        self.assertNotIn("../", uri)
+        self.assertIn("wp-content/plugins/jobmanager", uri.lower(),
+                      "a CVE is located by the component's folder: %s" % uri)
+
     def test_fail_on_turns_a_verdict_into_an_exit_code(self):
         site = make_wp_site()
         code, _report = self.run_scan(site, "--audit-cve", "--vuln-db", self._db(),
