@@ -4,6 +4,35 @@ All notable changes to this project are documented here. The bundle has one
 version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
+## Unreleased
+- **The release ritual became a command: `tools/make_release.py`.** Up to v3.4 the
+   bundle zip and its `sha256sums.txt` were assembled by hand, which is exactly how a
+   file README promises can lag the release it belongs to. The tool builds from a
+   **ref** (`git archive`), not from a working tree: the same tag gives the same bytes
+   whenever anyone checks them, one timestamp for every entry, and the sums file is
+   written in the format every release of this project carried - one line,
+   `<sha256><two spaces><name>`, LF. A path the tag does not contain **refuses the
+   build** instead of shipping a quietly thinner bundle, `--verify` re-checks a built
+   zip against its sums, and `--upload TAG` (calling `gh release upload`) is the only
+   step that touches the network. The release itself - title, notes - stays a human
+   act. Tests: byte-for-byte reproducibility, the sums-line format, the refusal, the
+   changed byte that must not verify, and that the tool imports nothing third-party
+   and no HTTP client at all.
+- **`.github/dependabot.yml`: the project's own supply chain gets a policy (TZ v2
+   §9.2, the open point the acceptance act left as item 8).** Everything CI touches is
+   pinned - actions by 40-character commit with the version in a comment, the floor
+   images by digest - and a pin nobody maintains rots quietly (one comment already
+   lied: `# v7.0.1` beside the v7.0.2 commit). Dependabot now opens one small PR per
+   bump for `github-actions`, `docker` and `pip` **scoped to `requirements-dev.txt`**.
+   `requirements-optional.txt` is deliberately not handed to a bot: it holds the lowest
+   versions promised to a user, and moving those is a decision, not an update. Grouped
+   updates and `ignore:` blocks are refused by test, because reviewing one of these PRs
+   is checking that the SHA and its `# vN` comment moved together.
+- **Tests for both** (13 new): the bundle carries `engines/` and the five tools and
+   leaves out `tests/`, `benchmarks/` and `.github/`; the dependabot file names exactly
+   the three ecosystems, caps each queue, schedules each one weekly, and keeps its hands
+   off the promised floors.
+
 ## v3.4 — 2026-11-29
 - **The Russian reference stopped lagging the English one, and CI now watches it.**
    `docs/README_RU.md` had never described starting the GUI at all, so

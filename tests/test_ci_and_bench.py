@@ -15,6 +15,7 @@ without the optional library, is a red pipeline tomorrow either way - better to 
 it here.
 """
 
+import io
 import json
 import os
 import re
@@ -27,6 +28,7 @@ import harness as h          # noqa: E402
 import fixtures_sites as fx  # noqa: E402
 
 WORKFLOW = os.path.join(h.REPO, ".github", "workflows", "ci.yml")
+DEPENDABOT = os.path.join(h.REPO, ".github", "dependabot.yml")
 DEV_TOOLS = os.path.join(h.REPO, "requirements-dev.txt")
 BENCH = os.path.join(h.REPO, "benchmarks", "bench_scan.py")
 
@@ -151,6 +153,83 @@ class DevRequirementsTest(unittest.TestCase):
             self.assertRegex(workflow, r"(python -m )?%s" % tool,
                              "%s is installed but never run: delete it from the file"
                              % tool)
+
+
+class DependabotConfigTest(unittest.TestCase):
+    """.github/dependabot.yml is the repository's policy about its own supply chain.
+
+    Nothing in the settings turns version updates on: the file is the switch, so a
+    change to it is a change of policy, and it is read here as the pinned CI files
+    are read. What is being protected: the SHA-plus-`# vN` pins (a bump must stay one
+    reviewable line), the digest-pinned floor images (a rotating digest is how a
+    supported interpreter stops existing without anyone noticing), and the promise in
+    requirements-optional.txt - the lowest versions we promise a user are not a
+    dependency to be raised by a bot.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        if not os.path.isfile(DEPENDABOT):
+            return
+        with io.open(DEPENDABOT, encoding="utf-8") as fh:
+            cls.text = fh.read()
+
+    def config(self):
+        """The configuration without its comments: the file is allowed to explain what it
+        leaves out, but only the settings say what Dependabot is actually told to do."""
+        return "\n".join(line for line in self.text.splitlines()
+                         if not line.lstrip().startswith("#"))
+
+    def test_the_switch_exists_and_names_exactly_three_ecosystems(self):
+        self.assertTrue(os.path.isfile(DEPENDABOT),
+                        ".github/dependabot.yml is missing: the CI pins have no policy "
+                        "for being kept up to date (docs/OPEN_QUESTIONS.md #4, TZ 9.2)")
+        eco = set(re.findall(r"package-ecosystem:\s*\"?([a-z-]+)\"?", self.config()))
+        self.assertEqual(eco, {"github-actions", "docker", "pip"},
+                         "the policy is: actions and container digests and the pinned "
+                         "development tools, nothing else - and nothing of that dropped")
+
+    def test_the_optional_requirements_stay_out_of_its_hands(self):
+        config = self.config()
+        self.assertNotIn("requirements-optional", config,
+                         "requirements-optional.txt holds the LOWEST versions promised to "
+                         "a user; raising them is a public-contract change, not a bump")
+        self.assertIn("requirements-dev.txt", config,
+                      "pip must be scoped to requirements-dev.txt, not to the whole tree")
+        named = re.findall(r"^\s*-\s*(\"?[A-Za-z0-9._/-]+\.txt\"?)", config, re.MULTILINE)
+        self.assertEqual([item.strip('"') for item in named], ["requirements-dev.txt"],
+                         "the pip block must name exactly the development file")
+
+    def test_every_ecosystem_is_scheduled_and_capped(self):
+        eco = re.findall(r"package-ecosystem:\s*\"?([a-z-]+)\"?", self.text)
+        self.assertEqual(self.text.count('interval: "weekly"'), len(eco),
+                         "an ecosystem with no schedule never runs")
+        self.assertEqual(self.text.count("open-pull-requests-limit"), len(eco),
+                         "an uncapped queue of bump PRs is how a small repository stops "
+                         "reading its own pull requests")
+        for cap in (int(m.group(1)) for m in
+                    re.finditer(r"open-pull-requests-limit:\s*(\d+)", self.text)):
+            self.assertLessEqual(cap, 5, "a cap of %d is not a policy, it is a flood" % cap)
+
+    def test_updates_are_neither_grouped_nor_ignored(self):
+        config = self.config()
+        self.assertNotIn("groups:", config,
+                         "grouped bumps hide which SHA moved: reviewing one of these PRs "
+                         "is checking that the SHA and its `# vN` comment agree")
+        self.assertNotIn("ignore:", config,
+                         "an ignore block drops a pin out of the policy silently, and a "
+                         "silently rotting pin is the defect this file exists to prevent")
+
+    def test_the_things_it_watches_are_still_there(self):
+        """A config that quietly stops matching reality is worse than no config."""
+        workflow = workflow_text() or ""
+        digests = re.findall(r"image:\s*python:[0-9.]+-[a-z]+@sha256:[0-9a-f]{64}", workflow)
+        self.assertGreaterEqual(len(digests), 2,
+                                "the docker ecosystem exists for the floor images; if they "
+                                "are gone, delete that ecosystem from the file as well")
+        actions = re.findall(r"uses:\s*(\S+)@[0-9a-f]{40}", workflow)
+        self.assertGreaterEqual(len(actions), 4,
+                                "the github-actions ecosystem exists for the pinned steps")
 
 
 @unittest.skipUnless(h.have_yara(), "yara-python is not installed")

@@ -637,10 +637,22 @@ The GUI needs a scanner that can report machine-readable progress (`--progress-l
 introduced with scanner 2.1); with an older one it still works and warns that exact
 progress is unavailable. Run `--version` on any of the three scripts to see what you have.
 
-A release carries `sha256sums.txt` next to the zip with the zip's SHA-256, computed
-by the maintainer when the release is cut: there is no generator in the repository,
-so a release without that file is an oversight rather than a feature (verify with
-`Get-FileHash -Algorithm SHA256` on Windows or `sha256sum -c sha256sums.txt` on Linux).
+A release carries `sha256sums.txt` next to the zip with the zip's SHA-256 - verify with
+`Get-FileHash -Algorithm SHA256` on Windows or `sha256sum -c sha256sums.txt` on Linux.
+Both files come from one command, which builds the bundle from the **tag** rather than
+from whatever is in the working directory:
+
+```bash
+python3 tools/make_release.py                       # builds v<src/version.py> into dist/
+python3 tools/make_release.py --list                # what ships, and what is left out
+python3 tools/make_release.py --verify dist/ScanBackDoors-v3.4.zip
+python3 tools/make_release.py --ref v3.4 --upload v3.4   # the only network step (gh)
+```
+
+`git archive` gives the same bytes for the same ref forever, so a published sha256 stays
+checkable years later; a document the tag does not contain **refuses the build** instead
+of shipping a quietly thinner bundle. The release itself - its title and notes - is not
+this tool's business: it attaches the two files to a tag that already has a Release.
 
 ## Development
 

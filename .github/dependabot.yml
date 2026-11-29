@@ -1,0 +1,60 @@
+# Dependabot version updates. This file IS the switch: GitHub's "Dependabot version
+# updates" row stays silent until it exists, and nothing in the settings enables it.
+#
+# Why a repository that installs no third-party code at runtime needs it at all: the
+# supply chain that can move underneath a commit here is CI's own. Every action in
+# .github/workflows/ci.yml is pinned to a 40-character commit with the version it is
+# written next to it as a comment, and the container images of the floor jobs are
+# pinned by digest - tests/test_ci_and_bench.py refuses anything else. A pin nobody
+# maintains is a pin that rots quietly, and a comment that no longer matches its SHA
+# is a comment that lies (one of them did: `# v7.0.1` next to the v7.0.2 commit).
+# One small PR per bump is how the pin and the comment stay true together.
+#
+# Merging remains a human decision, and reviewing one of these PRs is one line: did
+# the SHA *and* the `# vN...` comment both change? If only the SHA moved, the comment
+# is now false and the PR is wrong, whatever else it says.
+#
+# What is deliberately NOT here: requirements-optional.txt. It records the LOWEST
+# versions promised to a user (`yara-python>=4.1.0`, `cryptography>=2.6`) - a public
+# statement about old interpreters, not a dependency to be raised automatically. The
+# development tools below are pinned to exact versions on purpose (their own header
+# says why); Dependabot may propose a bump in a PR, it must never make one silently.
+version: 2
+updates:
+  # actions/checkout, actions/setup-python, actions/upload-artifact,
+  # github/codeql-action/upload-sarif - the five SHA pins in .github/workflows/ci.yml.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+
+  # The two digest-pinned images of the floor jobs (python:3.6-slim, python:3.8-slim).
+  # A digest carries no readable version, so a PR from Dependabot is the only way the
+  # floor gets refreshed at all; the 3.6 image is already the last of its line, which
+  # is exactly the kind of fact a rotating digest hides.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 3
+
+  # coverage, ruff, bandit. These never enter a bundle or a user's machine, but they
+  # decide whether a commit passes the lint gate, so a bump is a change of measurement
+  # and belongs in a PR a human merges - not in a floating range.
+  - package-ecosystem: "pip"
+    directory: "/"
+    requirements:
+      - "requirements-dev.txt"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 3

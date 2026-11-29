@@ -374,6 +374,36 @@
     живого Linux-железа по-прежнему; шум раннера — как раз причина, по которой цифрам
     нельзя решать судьбу тестов про форматы записей.
 
+20. **Политика пинов CI и Dependabot (ТЗ §9.2, пункт 8 акта приёмки).**
+    **ЗАКРЫТО (2026-11-29, решение владельца).** На GitHub включено: Dependency graph,
+    Dependabot alerts, Dependabot security updates, Malware alerts, Secret scanning +
+    Push protection, Private vulnerability reporting (ссылка в `SECURITY.md` вела туда и
+    была мёртвой). Сознательно НЕ включено: CodeQL default setup — второй job с
+    `security-events: write` сломал бы `tests/test_ci_and_bench.py`, а code scanning у
+    проекта уже есть (собственный SARIF самоскана, вкладка Security показывает инструмент
+    `ScanBackDoors`); AI Scan / Copilot Autofix / Agentic autofix — AI-кредиты и отправка
+    кода на сторону; сгруппированные апдейты; авто-закрытие malware-алертов.
+    Конфигурация: `.github/dependabot.yml` — `github-actions` (пять SHA-пинов `ci.yml`),
+    `docker` (два digest-пина образов ноги `floor`), `pip` **только** `requirements-dev.txt`,
+    всем неделя и `open-pull-requests-limit`. `requirements-optional.txt` боту не отдан:
+    там нижние версии, обещанные пользователю (`yara-python>=4.1.0`, `cryptography>=2.6`),
+    а их сдвиг — решение, а не апдейт. Закреплено тестами:
+    `tests/test_ci_and_bench.py` → `DependabotConfigTest` (состав экосистем, недельный
+    график, запрет `groups:` и `ignore:`, и проверка, что конфиг всё ещё про то, что
+    реально лежит в `ci.yml`). Отдельное решение той же ночи: штатный пресет GitHub
+    «Dismiss low-impact alerts for development-scoped dependencies» **отключён** — правило
+    само меняет статус находки, а молча выбрасывать находку этот проект себе не разрешает;
+    на момент отключения алертов не было ни в одном статусе (`open`/`dismissed`/
+    `auto_dismissed`/`closed` = 0), так что раскладывать историю не пришлось.
+    **Там же закрыт второй хвост релизного ритуала:** `tools/make_release.py` — генератор
+    релизного пакета и `sha256sums.txt`: собирается из **ref** (`git archive`), а не из
+    рабочего дерева, поэтому один тег даёт одни и те же байты когда угодно позже; отсутствующий
+    в теге файл **отвергает сборку**; `--verify` перепроверяет архив по суммам; сеть — только
+    `--upload TAG` через `gh`; сам релиз (заголовок и описание) остаётся делом человека.
+    Формулировка README «суммы считает мейнтейнер, генератора нет» заменена командой.
+    Тесты: `tests/test_make_release.py`. Открытым по §9.2 остаётся только то, что зависит от
+    внешних данных и железа: FP-корпус (#1), Linux-эталон (#19), NVD (#8), MalwareBazaar (#7).
+
 ## Мелочи, найденные разведкой
 
 14. `DEFAULT_MAX_SIZE` в сканере — мёртвая константа (реальный лимит `--max-size`).
