@@ -66,6 +66,22 @@ which is one reason the publication channel is still closed by default
 - A **known-clean allowlist** is generated on the operator's own site by
   `tools/build_allowlist.py`. Its content is whatever that site contains, so it is
   the operator's data and the operator's licence problem; nothing is committed.
+- **Vulnerability feeds** reach a machine only through `tools/build_audit_db.py`, only on an
+  explicit action, and only into the operator's own cache; what follows is what a locally
+  built `vulnerabilities.json` inherits (all read 2026-11-29, reasoning in
+  `docs/OPEN_QUESTIONS.md` #12 and #16):
+  - **CISA KEV** - CC0 1.0, "You may use this data in any legal manner" (the CISA logo may
+    not be used): <https://www.cisa.gov/sites/default/files/licenses/kev/license.txt>.
+  - **WPVulnerability** - declares all of its API data CC0 1.0, attribution voluntary:
+    <https://wpvulnerability.com/license>.
+  - **Joomla VEL** (`extensions.joomla.org`, the `com_vel` JSON feed) declares its own
+    licence *inside the feed* as **"GNU/GPL"** - a code licence applied to a list of facts.
+    Decided 2026-11-29: we work with it anyway. A database built from VEL may be passed on,
+    provided every entry keeps its `source: "joomla-vel"` and the publisher names the feed.
+    What GPL means for a factual list is genuinely unsettled and this file does not pretend
+    otherwise; the feed itself is never mirrored, committed or shipped.
+  - **WPScan** is used nowhere, in any shape: its terms forbid storing or downloading its
+    vulnerability data at all (<https://wpscan.com/terms/>).
 
 ## Continuous integration
 

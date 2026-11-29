@@ -5,6 +5,16 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **The Joomla VEL licence question is answered "we take it" (documentation; no code
+   changed).** The feed states its own licence inside its body as "GNU/GPL" - a code licence
+   applied to a list of facts - and that open question is why the Joomla contour had been
+   left half-finished. Decided 2026-11-29: a `vulnerabilities.json` built from an answered
+   review sheet may be published, as long as every entry keeps its `source: "joomla-vel"`
+   (the field is part of the record the reports and the GUI carry, so the source travels with
+   the data) and whoever publishes it names the feed. What we never do is mirror the feed,
+   commit the cache or ship a dump - the same line that removed WPScan from this project.
+   What GPL means for a factual list stays openly unsettled: `THIRD_PARTY_LICENSES.md` and
+   `docs/ACCEPTANCE_TZ_v2.md` §8.7 say that instead of inventing a position.
 - **The `meta` schema in the specification was struck, not implemented (documentation
    only, no behaviour change).** TZ v2 §6.3 promised six mandatory `meta` fields on every
    rule, a linter (`tools/check_rules.py`) to demand them, and the rule "confidence below
