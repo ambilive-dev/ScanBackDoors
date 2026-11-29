@@ -32,7 +32,10 @@ def engine_sources():
     return [os.path.join(eng, f) for f in sorted(os.listdir(eng)) if f.endswith(".py")]
 
 
-FIRST_PARTY = {"version", "engines"}     # modules that live in this repository
+FIRST_PARTY = {"version", "engines", "joomla_baseline"}     # modules that live in this repository
+# joomla_baseline is a tool and a library at once: component_baseline.py reuses its download,
+# digest and zip-safety helpers instead of writing a second copy of them. Both files ship in the
+# same folder and in the same bundle, so the import can never dangle.
 # The only third-party modules the bundle may know about, both from
 # requirements-optional.txt: yara-python (the optional YARA engine) and cryptography
 # (updater.py checking a minisign signature). Both must be imported INSIDE a function:

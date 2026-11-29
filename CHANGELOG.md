@@ -5,6 +5,57 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **A shop on the site is now a thing the tool can name and check.** The Engines tab of a real
+   Joomla 5.4.10 installation with VirtueMart 4.6.4 listed twelve entries and no VirtueMart in any of
+   them, so the tab lied about what the site runs and nothing could ever offer its originals. Three
+   separate things were wrong: the manifest reader only accepted a bare `<version>` tag while
+   VirtueMart writes `<version status="MAJOR">4.6.4</version>`; the version files were read only for
+   `define()`, while the component states its version as `class vmVersion { static $RELEASE; }`; and
+   the list stopped at a hard cap of twelve engines, under a table that replaced an extension's own
+   `<name>` with a guess. The reader takes attributes now, understands class statics and constants as
+   well as `define()`, walks the eight folders a Joomla installation puts extensions in (Joomla 4/5
+   keep modules, plugins and templates outside `administrator/`), has no cap, and names every entry
+   by what its manifest says: 82 extensions on that site, `VIRTUEMART 4.6.4` among them. Joomla's own
+   extensions are recognised without a list of their names — `<author>` equal to the core's own
+   signature, a version in the core's series, or a folder present in the loaded core baseline — so
+   `com_actionlogs` (which states 3.9.0 on a 5.4.10 site) is core and `akeebabackup` is not.
+ - **`src/component_baseline.py` fetches the official files of one third-party component.** A clean
+   Joomla folder proves nothing about `com_virtuemart`: it ships its own files, its own version, from
+   its own server. The new tool looks the version the site reports up in the publisher's own list of
+   releases over HTTPS (`dev.virtuemart.net`, whose `robots.txt` is read first and an explicit
+   `Disallow` stops the fetch), takes only an https `.zip` link on a named host that carries that
+   version in its file name *and is named for the extension itself* — the same list also carries
+   `HOTFIX_com_virtuemart_patcher_4.8.10.zip` and `vmadmin_4.6.0.11214.zip`, and a rule that only
+   asks which names contain the version finds every version ambiguous — trying the plainest of the
+   remaining names first and reading the downloaded archive's manifest before hashing any of it, so
+   an archive that turns out to install a sibling extension is refused rather than used. and unpacks it to `<data>/joomla-baselines/virtuemart-4.6.4/` with a manifest of
+   PHP digests and the paths the extension installs to. VirtueMart ships a Joomla *package* — one
+   archive holding six others, with no component file in it — so the wrapper is taken apart by its
+   own manifest and the archive that installs `com_virtuemart` is kept: the sibling archives are
+   arranged for the installer (`modulesBE/`), not for a site, and hashing them would record paths that
+   exist nowhere. The version inside the package must be the requested one, and since the VirtueMart
+   team publishes no digests, the manifest says the digests were measured here instead of posing as
+   the vendor's. The folder reaches the scanner through a repeatable `--component-baseline`, where the
+   component's files are hash-compared at their install paths: an identical file is skipped and
+   counted (`Component files`), a different one is named as differing from the official file. On the
+   copy of the live shop, 603 `com_virtuemart` files matched and were skipped, none wrongly reported
+   as differing, and the report went from 2779 rows to 2747 — those files had been heuristics-only
+   before, 42 of them reported. In the GUI it is a *Fetch* button on each listed extension whose
+   publisher is known, and the folder lands in the settings the next scan is built from.
+ - **Changing the site folder no longer leaves the previous site on screen.** The Results tab, the AI
+   verdicts and the audit panel all answer from one report file, and the default path of that file
+   does not change with the site, so editing *Site folder* used to keep showing the findings of the
+   site that was open before — and the next scan overwrote that report. Applying a different folder
+   now drops the findings, the audit panel and the report offers of the old site (the files on disk
+   are left alone), a report whose `Scanned folder` names another site is not loaded after a restart,
+   and while a job runs the switch is only remembered: the report of a finished scan belongs to the
+   folder it started on and is not shown under the new one.
+ - **The READMEs name both CMSes.** The lede and a new *Which CMS it understands* table say plainly
+   that Joomla and WordPress are both first-class targets and how each proves a file native: a folder
+   for Joomla (plus the component's own package), `api.wordpress.org` checksums for WordPress core,
+   and why the `hash_equals()`-against-request-data rule is switched off on WordPress, where that
+   shape is the ordinary nonce check.
+
 - **The READMEs show what a scan actually looks like.** `assets/gui-run-and-results.png` is a
    screenshot of the GUI on a real Joomla 4.4.14 site (core plus third-party components): 892
    findings, 0 HIGH, 0 MEDIUM, the details panel open on `layouts/joomla/form/field/calendar.php`

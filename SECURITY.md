@@ -12,7 +12,10 @@ point it at and writes only the reports you ask for.
   telemetry, no update checks. The GUI listens on `127.0.0.1` only.
 - The outbound requests in the bundle are the ones you explicitly start: the
   clean-baseline downloader (`joomla_baseline.py`, also the GUI's *Fetch baseline*
-  button), the signature updater (`updater.py`, also its GUI buttons) and the CMS
+  button), the component-baseline downloader (`component_baseline.py`, the *Fetch*
+  button on the GUI's Engines tab - it reads one publisher's release page and fetches
+  one package, and `robots.txt` of that host is obeyed first), the signature updater
+  (`updater.py`, also its GUI buttons) and the CMS
   audit (`scan_backdoors.py --online`, needed by `--check-integrity`/`--audit-cve`).
   All speak HTTPS only to a fixed host allowlist and re-check every redirect against
   it; all use size-capped responses. The updater never executes what it

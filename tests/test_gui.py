@@ -8,6 +8,7 @@ synthetic site, so it works without a real Joomla installation.
 
 import json
 import os
+import shutil
 import sys
 import time
 import unittest
@@ -433,6 +434,247 @@ class PreflightTest(unittest.TestCase):
                 time.sleep(0.4)
             self.assertTrue(st["baseline"]["match"])
             self.assertEqual(st["baseline"]["version"], "3.10.12")
+
+
+class ComponentRecognitionTest(unittest.TestCase):
+    """What the Engines tab sees on a real Joomla: the shop component has to be in that list.
+
+    The shape of the fixtures is copied from a live site (VirtueMart 4.6.4): its manifest
+    qualifies the version tag, it states the version again as class statics, and the core
+    extensions it shares a folder with are signed 'Joomla! Project'. A list that caps itself at a
+    dozen entries, or that reads only a bare <version> tag, drops the one component whose files a
+    visitor can reach - which is the opposite of what this tab is for.
+    """
+
+    @staticmethod
+    def _clear_component_cache():
+        """The baseline cache is one folder for the whole test run, and the 'original loaded' mark
+        reads it - so a test that asks what is loaded starts from an empty one.
+        """
+        base = os.path.join(h.data_dir(), "joomla-baselines")
+        if not os.path.isdir(base):
+            return
+        for name in os.listdir(base):
+            if "virtuemart" in name.lower():
+                shutil.rmtree(os.path.join(base, name), ignore_errors=True)
+
+    @staticmethod
+    def _site(home):
+        site = os.path.join(home, "site")
+        os.makedirs(os.path.join(site, "libraries", "src"))
+        with open(os.path.join(site, "libraries", "src", "Version.php"), "w", encoding="utf-8") as f:
+            f.write("<?php\nclass Version\n{\n\tconst MAJOR_VERSION = 5;\n\tconst MINOR_VERSION = 4;"
+                    "\n\tconst PATCH_VERSION = 10;\n}\n")
+        vm = os.path.join(site, "administrator", "components", "com_virtuemart")
+        os.makedirs(vm)
+        with open(os.path.join(vm, "virtuemart.xml"), "w", encoding="utf-8") as f:
+            f.write('<extension type="component" version="4.2" method="upgrade">\n'
+                    "\t<name>VIRTUEMART</name>\n\t<creationDate>2024-10-01</creationDate>\n"
+                    "\t<author>VirtueMart.net</author>\n\t<element>com_virtuemart</element>\n"
+                    '\t<version status="MAJOR">4.6.4</version>\n</extension>\n')
+        with open(os.path.join(vm, "version.php"), "w", encoding="utf-8") as f:
+            f.write("<?php\nclass vmVersion\n{\n\tstatic $PRODUCT = 'VirtueMart';\n"
+                    "\tstatic $RELEASE = '4.6.4';\n\tstatic $DEV_STATUS = 'MAJOR';\n}\n")
+        core = os.path.join(site, "administrator", "components", "com_actionlogs")
+        os.makedirs(core)
+        with open(os.path.join(core, "actionlogs.xml"), "w", encoding="utf-8") as f:
+            f.write('<extension type="component" version="3.0" method="upgrade">'
+                    "<name>com_actionlogs</name><author>Joomla! Project</author>"
+                    "<version>3.9.0</version></extension>\n")
+        # a third-party plugin and a module: Joomla 4/5 keep them out of administrator/, so a
+        # walk that looks only at components and administrator/modules never sees them
+        plugin = os.path.join(site, "plugins", "system", "mygateway")
+        os.makedirs(plugin)
+        with open(os.path.join(plugin, "mygateway.xml"), "w", encoding="utf-8") as f:
+            f.write('<extension type="plugin" group="system" method="upgrade">'
+                    "<name>plg_system_mygateway</name><author>Some Vendor</author>"
+                    "<version>1.4.2</version></extension>\n")
+        module = os.path.join(site, "modules", "mod_cart")
+        os.makedirs(module)
+        with open(os.path.join(module, "mod_cart.xml"), "w", encoding="utf-8") as f:
+            f.write('<extension type="module" method="upgrade"><name>mod_cart</name>'
+                    "<author>Another Vendor</author><version>0.9.1</version></extension>\n")
+        # an extension that states its version only the class-members way, no <version> tag
+        quiet = os.path.join(site, "administrator", "components", "com_quietshop")
+        os.makedirs(quiet)
+        with open(os.path.join(quiet, "version.php"), "w", encoding="utf-8") as f:
+            f.write("<?php\nclass QuietShopVersion\n{\n\tstatic $PRODUCT = 'QuietShop';\n"
+                    "\tstatic $RELEASE = '2.1.0';\n}\n")
+        return site
+
+    def test_the_shop_component_is_listed_and_the_core_one_is_not(self):
+        home = h.workdir("sbd-gui-comp-")
+        self._clear_component_cache()
+        site = self._site(home)
+        with h.Gui(home) as gui:
+            gui.api("POST", "/api/settings", {"settings": {"site_dir": site}})
+            engines = gui.api("POST", "/api/preflight", {})["engines"]
+        names = {(e["name"], e["version"]) for e in engines}
+        self.assertIn(("Joomla", "5.4.10"), names)
+        self.assertIn(("VIRTUEMART", "4.6.4"), names,
+                      "<version status=\"MAJOR\"> is a version too: %s" % sorted(names))
+        vm = [e for e in engines if "virtuemart" in (e.get("slug") or "")]
+        self.assertTrue(vm, "the Fetch button is keyed by a slug that names the component")
+        self.assertEqual(vm[0]["folder"], "administrator/components/com_virtuemart")
+        self.assertIn(("mod_cart", "0.9.1"), names, "a module outside administrator/ is still an extension")
+        self.assertIn(("plg_system_mygateway", "1.4.2"), names, "so is a plugin two levels down")
+        self.assertIn(("com_quietshop", "2.1.0"), names,
+                      "a version written as class statics, not define(), counts as well - and when "
+                      "the file states no name, the folder is the name")
+        self.assertNotIn("com_actionlogs", [e["name"].lower() for e in engines],
+                         "a Joomla! Project manifest is core: its files are in the core package")
+
+    def test_detect_offers_every_component_for_download(self):
+        home = h.workdir("sbd-gui-detect-")
+        self._clear_component_cache()
+        site = self._site(home)
+        with h.Gui(home) as gui:
+            gui.api("POST", "/api/settings", {"settings": {"site_dir": site}})
+            d = gui.api("POST", "/api/baseline/detect", {})
+        self.assertEqual(d["version"], "5.4.10")
+        got = {c["slug"]: c for c in d["components"]}
+        vm = [c for c in d["components"] if "virtuemart" in c["slug"]]
+        self.assertEqual(vm[0]["version"], "4.6.4")
+        self.assertFalse(vm[0]["loaded"], "nothing has been fetched in this test")
+        self.assertIn("modcart", got)
+
+    def test_an_unknown_slug_is_refused_and_nothing_is_started(self):
+        home = h.workdir("sbd-gui-slug-")
+        site = self._site(home)
+        with h.Gui(home) as gui:
+            gui.api("POST", "/api/settings", {"settings": {"site_dir": site}})
+            with self.assertRaises(h.ApiError) as cm:
+                gui.api("POST", "/api/baseline/fetch", {"slug": "NoSuchShop", "version": "1.2.3"})
+            self.assertIn("No component", str(cm.exception))
+            self.assertIsNone(gui.api("GET", "/api/state")["job"])
+
+
+class ComponentFetchTest(unittest.TestCase):
+    """The Fetch button of one component: which program is started, and what the GUI does after.
+
+    The job runs a stub component_baseline.py, so no test here can reach the network; the seam is
+    the folder the settings point at as 'scanner_path', exactly like BaselineFetchTest.
+    """
+
+    def _tools(self, home):
+        tools = os.path.join(home, "tools")
+        os.makedirs(tools)
+        stub = os.path.join(tools, "scan_backdoors.py")
+        with open(stub, "w", encoding="utf-8") as f:
+            # the GUI hands a flag to the scanner only when the scanner's own file mentions it,
+            # so the stub has to mention the ones this test is about
+            f.write("# stub scanner: --progress-lines --component-baseline --baseline-dir\n")
+        fetcher = os.path.join(tools, "component_baseline.py")
+        with open(fetcher, "w", encoding="utf-8") as f:
+            f.write("import pathlib, sys\n"
+                    "a = sys.argv[1:]\n"
+                    "out = pathlib.Path(a[a.index('--out') + 1])\n"
+                    "slug = a[0].lower()\n"
+                    "d = out / (slug + '-' + a[1])\n"
+                    "(d / 'administrator' / 'components' / 'com_virtuemart').mkdir(parents=True, exist_ok=True)\n"
+                    "(d / 'administrator' / 'components' / 'com_virtuemart' / 'version.php')"
+                    ".write_text('<?php // stub\\n')\n"
+                    "(out / (slug + '-' + a[1] + '.zip')).write_bytes(b'PK not really a zip')\n")
+        return stub
+
+    def test_the_component_job_is_wired_and_its_folder_reaches_the_scan(self):
+        home = h.workdir("sbd-gui-cfetch-")
+        ComponentRecognitionTest._clear_component_cache()
+        site = ComponentRecognitionTest._site(home)
+        stub = self._tools(home)
+        with h.Gui(home) as gui:
+            gui.api("POST", "/api/settings", {"settings": {"site_dir": site, "scanner_path": stub}})
+            r = gui.api("POST", "/api/baseline/fetch", {"slug": "virtuemart", "version": "4.6.4"})
+            self.assertEqual(os.path.basename(r["folder"]), "virtuemart-4.6.4")
+            deadline = time.time() + 60
+            while True:
+                state = gui.api("GET", "/api/state")
+                if state["job"] is None:
+                    break
+                if time.time() > deadline:
+                    self.fail("the component job never finished")
+                time.sleep(0.5)
+            settings = gui.settings()
+            log = "\n".join(gui.api("GET", "/api/state?since=0")["log"]["lines"])
+            folder = os.path.join(h.data_dir(), "joomla-baselines", "virtuemart-4.6.4")
+            self.assertIn("component_baseline.py", log.replace("\\", "/"))
+            # the archive the stub left behind is dead weight once the tree exists
+            self.assertFalse(os.path.isfile(folder + ".zip"),
+                             "the fetched zip has to be cleaned out of the cache")
+            self.assertIn(folder.replace("\\", "/"),
+                          settings["component_baselines"].replace("\\", "/"),
+                          "the fetched folder has to join the settings the scan is built from;\nlog: %s"
+                          % log[-2500:])
+            # and the folder is handed to the scanner as a second, component-sized reference
+            gui.api("POST", "/api/scan/start", {"settings": {
+                "site_dir": site, "csv_path": os.path.join(home, "r.csv"), "workers": "1"}})
+            gui.wait_scan(timeout=180)
+            log = "\n".join(gui.api("GET", "/api/state?since=0")["log"]["lines"]).replace("\\", "/")
+            self.assertIn("--component-baseline", log)
+            self.assertIn(folder.replace("\\", "/"), log)
+
+
+class SiteSwitchTest(unittest.TestCase):
+    """Changing the site folder must not leave the previous site's findings on screen.
+
+    Report names are not unique per site: the default is report-data.csv next to the scanner, and
+    the interface reads exactly one report. Without a reset the Results tab, the AI verdicts and
+    the audit panel keep answering with the site that was open before - and the next scan writes
+    over the same file. Both moments matter: the instant the path is edited, and the next start of
+    the program with the old report still lying there.
+    """
+
+    def test_a_new_site_folder_clears_the_previous_results(self):
+        home = h.workdir("sbd-gui-switch-")
+        site_a = fx.build("gui-switch-a", planted=True)
+        site_b = os.path.join(home, "site-b")
+        os.makedirs(site_b)
+        csv_path = os.path.join(home, "report.csv")
+        json_path = os.path.join(home, "report.json")
+        with h.Gui(home) as gui:
+            gui.api("POST", "/api/scan/start", {"settings": {
+                "site_dir": site_a, "csv_path": csv_path, "json_path": json_path, "workers": "1"}})
+            state = gui.wait_scan(timeout=180)
+            self.assertIn("Finished", state.get("status") or "")
+            first = gui.api("GET", "/api/findings")
+            self.assertGreater(first["total"], 0, "the scan has to have produced findings")
+            self.assertTrue(gui.api("GET", "/api/state")["reports"]["csv"]["exists"])
+
+            res = gui.api("POST", "/api/settings", {"settings": {"site_dir": site_b}})
+            self.assertTrue(res["site_changed"], "the answer has to say what happened")
+            self.assertFalse(res["site_pending_apply"])
+            after = gui.api("GET", "/api/findings")
+            self.assertEqual(after["total"], 0, "the findings on screen belong to nothing now")
+            self.assertGreater(after["version"], first["version"])
+            st = gui.api("GET", "/api/state")
+            self.assertFalse(st["reports"]["csv"]["exists"],
+                             "a report of another site must not be offered as this site's report")
+            self.assertEqual(st["findings_total"], 0)
+            self.assertFalse(st["audit"]["available"], "the audit panel belongs to the previous site")
+            self.assertGreater(st["audit"]["version"], 0, "the panel is told to refetch")
+            # the files of the first scan are still on disk: nothing here deletes a report
+            self.assertTrue(os.path.isfile(csv_path) and os.path.isfile(json_path))
+
+    def test_the_folder_of_a_running_job_keeps_its_own_results(self):
+        """A scan that is running belongs to the folder it started on: switching the setting while
+        it runs must neither wipe its results nor show them under the new folder afterwards."""
+        home = h.workdir("sbd-gui-switch3-")
+        site_a = fx.build("gui-switch-d", planted=False)
+        site_b = os.path.join(home, "site-b")
+        os.makedirs(site_b)
+        csv_path = os.path.join(home, "report.csv")
+        with h.Gui(home) as gui:
+            gui.api("POST", "/api/scan/start", {"settings": {
+                "site_dir": site_a, "csv_path": csv_path, "json_path": os.path.join(home, "r.json"),
+                "workers": "1"}})
+            res = gui.api("POST", "/api/settings", {"settings": {"site_dir": site_b}})
+            self.assertTrue(res["site_pending_apply"], "a job is running: the switch is not applied yet")
+            state = gui.wait_scan(timeout=180)
+            self.assertIn("Finished", state.get("status") or "")
+            self.assertEqual(gui.api("GET", "/api/findings")["total"], 0,
+                             "the finished scan examined another folder: its report stays out of view")
+            log = "\n".join(gui.api("GET", "/api/state?since=0")["log"]["lines"])
+            self.assertIn("belongs to", log)
 
 
 if __name__ == "__main__":

@@ -1145,7 +1145,7 @@ def scan_file(path):
         return make_result(rel, st, "", hits, mm), "unreadable"
 
     sha = None
-    if cfg["wl_hashes"] or (cfg["baseline"] is not None and phpish):
+    if cfg["wl_hashes"] or (cfg["baseline"] is not None and phpish) or (cfg.get("component_baseline") and phpish):
         sha = hashlib.sha256(raw).hexdigest()
         if sha in cfg["wl_hashes"]:
             return None, "whitelisted"
@@ -1161,6 +1161,19 @@ def scan_file(path):
             hits.append((O, 0, "extra Composer package, not in clean Joomla (installed by an extension?)", rel, 2))
         elif rel.startswith(CORE_PREFIXES) or ("/" not in rel and name.lower() != "configuration.php"):
             hits.append((O, 0, "file is not part of clean Joomla", rel, 10))
+
+    # --- comparison with the official files of one component (component_baseline.py) ---
+    # A shop or a page builder is not covered by the Joomla distribution, and a file a visitor can
+    # reach is exactly where a backdoor earns. The reference is narrower than the core's, so the
+    # verdict says which reference produced it: "the official file of the component", never
+    # "clean Joomla".
+    comp = cfg.get("component_baseline") or {}
+    if comp and phpish and name.lower().endswith(".php"):
+        b = comp.get(rel)
+        if b is not None:
+            if b == sha:
+                return None, "component_ok"
+            hits.append((O, 0, "differs from the official file of the component", rel, 10))
 
     yara_gaps = []
     for eng in get_engines(cfg):           # extra engines only: all built-in heuristics above stay as they are
@@ -1804,6 +1817,51 @@ def baseline_dir_set(clean_dir):
     return s
 
 
+def load_component_baselines(folders):
+    """site-relative path -> sha256 for the clean files of third-party components.
+
+    A component package is a flat tree (its own root is the component), while a site keeps the
+    same files under administrator/components/com_virtuemart/. The manifest component_baseline.py
+    wrote next to the folder says where the component installs ("installs_to"), and that is the
+    only thing that can join the two views - so a folder without a manifest, or with a manifest
+    that names no install path, is refused by name instead of being guessed at: a guessed prefix
+    either matches nothing (silently doing nothing) or matches the wrong files (silently accusing
+    a clean file of being modified).
+    """
+    base = {}
+    for folder in folders or []:
+        nd = os.path.normpath(folder)
+        name = os.path.basename(nd)
+        manifest_path = os.path.join(os.path.dirname(nd), name + ".baseline.json")
+        try:
+            with io.open(manifest_path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            print("  component baseline '%s': no manifest %s.baseline.json next to the folder, "
+                  "it is not used" % (name, name))
+            continue
+        files = (data or {}).get("files")
+        installs = (data or {}).get("installs_to") or []
+        if not isinstance(files, dict) or not files or not isinstance(installs, list) or not installs:
+            print("  component baseline '%s': the manifest names no files or no install path, "
+                  "it is not used" % name)
+            continue
+        paths = [str(p).strip().replace(os.sep, "/").strip("/") for p in installs if str(p).strip()]
+        for rel, digest in files.items():
+            rel = str(rel).replace(os.sep, "/").lstrip("/")
+            # Two ways a vendor ships a component: the package root already holds the site's own
+            # paths (VirtueMart's Full_Package starts with administrator/components/com_virtuemart),
+            # or it is flat and its root is the component (models/, views/, virtuemart.xml). The
+            # first must not be prefixed a second time; the second needs every install path it may
+            # live at, and a path that then matches nothing on the site costs nothing.
+            targets = [rel] if any(rel.startswith(p + "/") for p in paths) else \
+                ["%s/%s" % (p, rel) for p in paths]
+            for key in targets:
+                base[key] = str(digest)
+        print("  component baseline '%s': %d files, install paths %s" % (name, len(files), ", ".join(paths)))
+    return base
+
+
 def detect_cms(start):
     """Best-effort CMS detection from the well-known files in the site root.
     Some heuristics (Joomla credential harvester, wp-* names, WP core folders)
@@ -2149,6 +2207,10 @@ def build_parser():
     ap.add_argument("--strict", action="store_true",
                     help="exit code 3 when files could not be processed (the scan is incomplete) and nothing critical was found")
     ap.add_argument("--baseline-dir", help="folder with a CLEAN Joomla of the same version (where index.php lives)")
+    ap.add_argument("--component-baseline", action="append", default=[], metavar="FOLDER",
+                    help="a clean component tree with the manifest component_baseline.py wrote next to it "
+                         "(repeatable); its files are compared with the site's files under the install paths "
+                         "the manifest names")
     ap.add_argument("--yara-rules", help="a .yar file or a folder of .yar/.yara files run as an extra engine "
                                          "(needs yara-python: requirements-optional.txt); broken rule files "
                                          "are reported and skipped")
@@ -2271,6 +2333,13 @@ def main(argv=None):
         base_dirs = baseline_dir_set(args.baseline_dir)
         print("  baseline .php files: %d" % len(baseline))
 
+    component_baseline = {}
+    if args.component_baseline:
+        emit("PHASE", "component baseline")
+        print("Reading the clean component folders ...")
+        component_baseline = load_component_baselines(args.component_baseline)
+        print("  component .php files: %d" % len(component_baseline))
+
     out_files = [p for p in (args.csv, args.json, args.sarif, args.xlsx) if p]
     skip_paths = set(os.path.abspath(p) for p in out_files)
     skip_paths.add(os.path.abspath(__file__))     # the script itself contains all the signatures
@@ -2315,7 +2384,8 @@ def main(argv=None):
     cfg = {
         "start": start, "max_size": int(args.max_size * 1024 * 1024), "max_matches": args.max_matches,
         "since": since, "enabled": enabled, "wl_hashes": wl_hashes, "wl_paths": wl_paths,
-        "baseline": baseline, "baseline_dirs": base_dirs, "skip_paths": skip_paths,
+        "baseline": baseline, "baseline_dirs": base_dirs, "component_baseline": component_baseline,
+        "skip_paths": skip_paths,
         "baseline_pkgs": set("/".join(r.split("/")[:4]) for r in (baseline or {}) if r.startswith("libraries/vendor/")), "posix": os.name != "nt",
         "exclude_ext": set(e.strip().lower() if e.strip().startswith(".") else "." + e.strip().lower()
                            for e in args.exclude_ext.split(",") if e.strip()),
@@ -2419,6 +2489,7 @@ def main(argv=None):
         "Files flagged": len(results), "HIGH": ver_tot["HIGH"], "MEDIUM": ver_tot["MEDIUM"], "LOW": ver_tot["LOW"],
         "[CRITICAL] hits": sev_tot[SEV_CRIT], "[OBFUSCATED] hits": sev_tot[SEV_OBF], "[WARNING] hits": sev_tot[SEV_WARN],
         "Identical to clean Joomla (skipped)": stats_c.get("core_ok", 0),
+        "Identical to the official component files (skipped)": stats_c.get("component_ok", 0),
         "Whitelisted": stats_c.get("whitelisted", 0),
         "Whitelisted by path (content NOT scanned)": stats_c.get("whitelisted_path", 0),
         "Skipped (too big)": stats_c.get("big", 0),
@@ -2472,6 +2543,9 @@ def main(argv=None):
         sev_tot[SEV_CRIT], sev_tot[SEV_OBF], sev_tot[SEV_WARN]))
     if baseline is not None:
         print("  Matched baseline   : %d (skipped as clean)" % stats["Identical to clean Joomla (skipped)"])
+    if component_baseline:
+        print("  Component files    : %d (skipped as identical to the official component files)"
+              % stats["Identical to the official component files (skipped)"])
     if stats["Whitelisted"]:
         print("  Whitelisted        : %d" % stats["Whitelisted"])
     if stats["Skipped (too big)"] or stats["Read errors"] or stats["Unreadable (Windows permissions)"]:

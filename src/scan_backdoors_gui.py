@@ -66,7 +66,8 @@ USER_SIG_SEVERITIES = ("critical", "obfuscated", "warning")
 
 DEFAULTS = {
     "scanner_path": str(HERE / "scan_backdoors.py"), "site_dir": "", "csv_path": str(Path.cwd() / "report-data.csv"),
-    "xlsx_path": "", "json_path": "", "baseline_dir": "", "whitelist_path": "", "since": "", "max_size": "5",
+    "xlsx_path": "", "json_path": "", "baseline_dir": "", "component_baselines": "",
+    "whitelist_path": "", "since": "", "max_size": "5",
     "max_matches": "60", "min_score": "0", "workers": "0", "exclude_ext": "", "exclude_dir": "",
     "only_critical": False, "no_warnings": False, "no_csv": False, "auto_open": False,
     "clean_permanent": False, "clean_fm": False, "clean_core": False,
@@ -577,6 +578,7 @@ class App(object):
     def update_settings(self, data, save=True):
         if not isinstance(data, dict):
             return
+        previous_site = self.s("site_dir")
         for k, v in data.items():
             if k not in DEFAULTS:
                 continue
@@ -589,6 +591,57 @@ class App(object):
                 CONFIG_PATH.write_text(json.dumps(self.settings, ensure_ascii=False, indent=1), encoding="utf-8")
             except OSError:
                 pass
+        self.forget_previous_site_results(previous_site)
+
+    @staticmethod
+    def same_folder(one, two):
+        """Compare two folder settings as the file system sees them, not as typed."""
+        if not str(one or "").strip() or not str(two or "").strip():
+            return str(one or "").strip() == str(two or "").strip()
+        try:
+            return Path(str(one)).expanduser().resolve() == Path(str(two)).expanduser().resolve()
+        except OSError:
+            return str(one).rstrip("\\/").lower() == str(two).rstrip("\\/").lower()
+
+    def scan_of_another_site(self):
+        """True when the finished job ran on a folder that is no longer the configured site."""
+        return bool(self.scanned_site) and not self.same_folder(self.scanned_site, self.s("site_dir"))
+
+    def forget_previous_site_results(self, previous):
+        """A different site folder means the results on screen belong to nothing any more."""
+        if not self.same_folder(previous, self.s("site_dir")) and previous:
+            return self.clear_results_for_new_site(previous, self.s("site_dir"))
+        return False
+
+    def clear_results_for_new_site(self, previous, current):
+        """Forget everything the previous site's run left in memory.
+
+        The Results tab, the Audit tab, the AI verdicts and the cleanup plan are all read out of
+        ONE report file (load_findings -> report_path), and the default report name is not unique
+        per site, so after the folder was changed the interface kept showing the findings of the
+        site that was open before - and the next scan would write over that same file. Only what
+        is shown is dropped: report files on disk are left exactly where they are, deleting a
+        report nobody asked to delete is not this call's business.
+        """
+        with self.lock:
+            if self.job is not None:
+                # A job is running: its report belongs to the folder it started on. The user can
+                # stop it, but wiping a running job half-way is not what changing a text box means.
+                self.log_add("The site folder was changed while a job is running: the results of "
+                             "%s stay on screen until that job finishes.\n" % previous)
+                return False
+            self.findings, self.hidden_done = [], 0
+            self.findings_version += 1
+            self.report_files, self.scanned_site, self.last_stats = {}, None, None
+            self.ai_results = {}
+            self.cleaned, self.stripped, self.replaced, self.clean_summary = [], [], [], None
+            self.audit = {"available": False, "vulnerabilities": [], "integrity": {},
+                          "inventory": {}, "notes": [], "source": ""}
+            self.audit_version += 1
+            self.engines = []
+        self.log_add("Site folder changed: %s -> %s. The results of the previous site were cleared "
+                     "from the interface; its report files were left on disk.\n" % (previous, current))
+        return True
 
     # ------------------------------------------------------------ log / notices
     def log_add(self, text):
@@ -620,7 +673,38 @@ class App(object):
             if not raw.strip():
                 return None
             path = self.abs_from_setting(raw)
-        return path if path.is_file() else None
+        if not path.is_file():
+            return None
+        return None if self.report_is_foreign(path) else path
+
+    def report_is_foreign(self, path):
+        """True when a report on disk was written for a *different* site.
+
+        Report names are not unique per site (the default is report-data.csv next to the
+        scanner), so after the site folder is changed the old file would keep answering the
+        Results tab, the Open buttons and the Audit view while showing another site's findings.
+        The scanner writes the scanned folder into the JSON report ("Scanned folder"); when a
+        JSON report sits next to this CSV/XLSX and names another folder, the report is foreign.
+        Without a JSON report nothing here states which site a CSV belongs to, so the file is
+        left alone: guessing from the path would hide the reports of sites kept in subfolders.
+        """
+        path = Path(path)
+        if path.suffix.lower() == ".json":
+            return False
+        other = path.with_suffix(".json")
+        if not other.is_file():
+            return False
+        try:
+            data = json.loads(other.read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, ValueError):
+            return False
+        root = None
+        if isinstance(data, dict):
+            meta = data.get("stats") if isinstance(data.get("stats"), dict) else {}
+            root = meta.get("Scanned folder") or data.get("Scanned folder")
+        if not root:
+            return False
+        return not self.same_folder(root, self.s("site_dir"))
 
     def reports_info(self):
         out = {}
@@ -1069,6 +1153,18 @@ class App(object):
             raise ApiError("The field '%s' cannot be less than %s." % (name, minimum))
         return s
 
+    BASELINE_LIST_SEP = ";"
+
+    def component_baseline_dirs(self):
+        """The clean component folders from the settings, existing ones only: a folder that was
+        cleaned out of the cache between scans must not stop the scan of a site."""
+        out = []
+        for raw in str(self.s("component_baselines") or "").split(self.BASELINE_LIST_SEP):
+            raw = raw.strip()
+            if raw and os.path.isdir(raw):
+                out.append(raw)
+        return out
+
     def build_scan_command(self, allow_baseline=True):
         scanner = Path(self.s("scanner_path")).expanduser()
         site = Path(self.s("site_dir")).expanduser()
@@ -1102,6 +1198,12 @@ class App(object):
         add("--exclude-dir", self.s("exclude_dir"))
         if allow_baseline:
             add("--baseline-dir", self.s("baseline_dir"))
+            # A component's clean folder is a second, narrower reference: the scanner compares the
+            # files under the install paths that the folder's manifest names. Older scanners do
+            # not know the flag, so it is passed only when the scanner file mentions it.
+            if "--component-baseline" in scanner_text:
+                for folder in self.component_baseline_dirs():
+                    cmd.extend(["--component-baseline", folder])
         add("--whitelist", self.s("whitelist_path"))
         # the AI-confirmed signature library: the scanner refuses to run with a missing file,
         # so the flag is only passed when the file exists and is not empty
@@ -1253,6 +1355,11 @@ class App(object):
         self.status = "Mass cleanup cancelled."
 
     # ---------------------------------------------------------------- baseline
+    # The version of the CMS itself is written two ways: "public const MAJOR_VERSION = 5;" in the
+    # J4/5 libraries/src/Version.php and "$MAJOR_VERSION = '5';" in older files. K is replaced by
+    # MAJOR / MINOR / PATCH, so the pattern stays one line instead of three lookalikes.
+    JOOVER_RE = r"(?:const\s+K_VERSION|\$K_VERSION)\s*=\s*['\"]?(\d+)"
+
     @staticmethod
     def _joomla_version(root):
         """The site's exact Joomla version from its own files (same sources the cleaner
@@ -1260,7 +1367,7 @@ class App(object):
         root = Path(str(root or ""))
         try:
             t = (root / "libraries" / "src" / "Version.php").read_text(encoding="utf-8", errors="ignore")
-            parts = [re.search(r"%s_VERSION\s*=\s*(\d+)" % k, t) for k in ("MAJOR", "MINOR", "PATCH")]
+            parts = [re.search(App.JOOVER_RE.replace("K", k), t) for k in ("MAJOR", "MINOR", "PATCH")]
             if all(parts):
                 return ".".join(m.group(1) for m in parts)
         except OSError:
@@ -1276,40 +1383,95 @@ class App(object):
         return None
 
     def baseline_detect(self):
-        """Report the exact Joomla version of the configured site (for the Fetch baseline button)."""
+        """Report what clean originals can be fetched for the configured site: the exact Joomla
+        version plus every third-party component that states its version. The Engines tab turns
+        that list into a Fetch button per component."""
         site_s = self.s("site_dir").strip()
         if not site_s or not Path(site_s).expanduser().is_dir():
             raise ApiError("Select an existing site folder on the Settings tab first.")
         v = self._joomla_version(site_s)
+        components = [e for e in self._detect_engines() if e["folder"] and not e["core"]]
         if not v or not re.match(r"^\d+\.\d+\.\d+$", v):
-            raise ApiError("Could not detect the exact Joomla version (x.y.z) from the site's version files. "
-                           "Set the 'Clean Joomla folder' by hand, or run joomla_baseline.py <version> from the command line.")
-        return {"version": v}
+            if not components:
+                raise ApiError("Could not detect the exact Joomla version (x.y.z) from the site's version files "
+                               "and the site holds no component that states a version. Set the 'Clean Joomla "
+                               "folder' by hand, or run joomla_baseline.py <version> from the command line.")
+            v = ""
+        return {"version": v, "components": [{"name": c["name"], "version": c["version"],
+                                             "slug": self._slug_of(Path(c["folder"]).name),
+                                             "folder": c["folder"], "loaded": c["loaded"]}
+                                            for c in components]}
 
-    def baseline_fetch(self, version=""):
-        """Start a job that downloads the official clean Joomla Full_Package (joomla_baseline.py,
-        GitHub releases, HTTPS). On success the baseline_dir setting is filled in automatically."""
-        v = str(version or "").strip()
-        if not v:
-            v = self.baseline_detect()["version"]
-        if not re.match(r"^\d+\.\d+\.\d+$", v):
-            raise ApiError("Bad Joomla version: %s" % v)
-        scanner = Path(self.s("scanner_path")).expanduser()
-        if not scanner.is_file():
-            raise ApiError("The scanner file scan_backdoors.py was not found.")
-        tool = scanner.resolve().parent / "joomla_baseline.py"
-        if not tool.is_file():
-            raise ApiError("joomla_baseline.py was not found next to the scanner.")
-        out = Path(self._baselines_dir())          # the data folder, not the folder of the code
-        folder = out / ("Joomla_" + v)
-        cmd = [python_exe(), "-u", str(tool), v, "--out", str(out)]
+    def baseline_fetch(self, version="", slug=""):
+        """Start the job that downloads clean originals over HTTPS: the official Joomla
+        Full_Package (joomla_baseline.py, GitHub releases) for the core, or the official
+        package of one component (component_baseline.py). On success the baseline folders are
+        added to the scan settings automatically."""
+        slug = re.sub(r"[^a-z0-9]", "", str(slug or "").lower())
+        if not slug:
+            v = str(version or "").strip()
+            if not v:
+                v = self.baseline_detect()["version"]
+            if not re.match(r"^\d+\.\d+\.\d+$", v):
+                raise ApiError("Bad Joomla version: %s" % v)
+            scanner = Path(self.s("scanner_path")).expanduser()
+            if not scanner.is_file():
+                raise ApiError("The scanner file scan_backdoors.py was not found.")
+            tool = scanner.resolve().parent / "joomla_baseline.py"
+            if not tool.is_file():
+                raise ApiError("joomla_baseline.py was not found next to the scanner.")
+            out = Path(self._baselines_dir())          # the data folder, not the folder of the code
+            folder = out / ("Joomla_" + v)
+            cmd = [python_exe(), "-u", str(tool), v, "--out", str(out)]
+            label = "Joomla %s" % v
+            key = ("joomla", v)
+        else:
+            comp = self._find_component(slug)
+            v = str(version or "").strip() or comp["version"]
+            if not re.match(r"^\d+\.\d+\.\d+$", v):
+                raise ApiError("Bad component version: %s" % v)
+            # next to the scanner, which is where the whole bundle lives (and where a test points
+            # at its stub tools); the folder of the interface is only the fallback
+            scanner = Path(self.s("scanner_path")).expanduser()
+            here = scanner.resolve().parent if scanner.is_file() else Path(__file__).resolve().parent
+            tool = here / "component_baseline.py"
+            if not tool.is_file():
+                tool = Path(__file__).resolve().parent / "component_baseline.py"
+            if not tool.is_file():
+                raise ApiError("component_baseline.py was not found next to the scanner.")
+            out = Path(self._baselines_dir())
+            folder = out / ("%s-%s" % (slug, v))
+            cmd = [python_exe(), "-u", str(tool), comp["name"], v, "--out", str(out)]
+            label = "%s %s" % (comp["name"], v)
+            key = (slug, v)
         self._start_job("baseline", cmd)
         with self.lock:
             if self.job is not None:
-                self.job["text"] = "Fetching the clean Joomla %s baseline…" % v
+                self.job["text"] = "Fetching the clean %s baseline…" % label
                 self.job["baseline_folder"] = str(folder)
                 self.job["baseline_version"] = v
-        return {"ok": True, "version": v, "folder": str(folder)}
+                self.job["baseline_key"] = key
+                self.job["baseline_label"] = label
+        return {"ok": True, "version": v, "folder": str(folder), "slug": slug}
+
+    def _find_component(self, slug):
+        """One entry of baseline_detect() by its slug, or a clear error naming what is there."""
+        found = None
+        for c in self.baseline_detect()["components"]:
+            if c["slug"] == slug or slug in c["slug"]:
+                found = c
+                break
+        if found is None:
+            raise ApiError("No component %r among the detected extensions of this site." % slug)
+        return found
+
+    def _baseline_folder_for(self, key):
+        """Where the clean originals of one engine live: the Joomla core has its own setting,
+        component folders are read from the baselines cache by <slug>-<version>."""
+        slug, ver = key
+        if slug == "joomla":
+            return Path(self._baselines_dir()) / ("Joomla_" + ver)
+        return Path(self._baselines_dir()) / ("%s-%s" % (slug, ver))
 
     # ------------------------------------------------------------- data folder
     # What the tools keep between runs - the whitelist they may append to, the Joomla
@@ -1477,12 +1639,33 @@ class App(object):
         return {"ok": True}
 
     # ---------------------------------------------------------------- engines
+    # Sub-folders of an extension that never hold its install manifest; they are only there to
+    # keep the walk from opening thousands of unrelated XML files.
     ENGINE_SKIP_DIRS = {"files", "tmp", "cache", "logs", "media", "assets", "language", "languages",
                         "models", "views", "controllers", "helpers", "tables", "scripts", "sql", "config"}
-    ENGINE_NAME_MAP = {"com_virtuemart": "VirtueMart", "com_akeeba": "Akeeba Backup",
-                       "com_admintools": "Admin Tools", "com_joomshop": "JoomShopping",
-                       "com_hikashop": "HikaShop", "com_phocadownload": "Phoca Download",
-                       "com_sppagebuilder": "SP Page Builder", "com_yootheme": "YOOtheme"}
+    # Where Joomla installs extensions. This mirrors engines/inventory.py: Joomla 4/5 moved
+    # modules and plugins out of administrator/, so the old three-path list simply never looked
+    # at a J4/5 site's third-party modules and plugins.
+    EXTENSION_DIRS = ("administrator/components", "components",
+                      "administrator/modules", "modules",
+                      "administrator/plugins", "plugins",
+                      "administrator/templates", "templates")
+    # A manifest may qualify its own tag (VirtueMart ships <version status="MAJOR">4.6.4</version>);
+    # requiring a bare <version> made every VirtueMart install invisible.
+    MANIFEST_VERSION_RE = re.compile(r"<version[^>]*>\s*([0-9][^<\s]{0,24})\s*</version>", re.I)
+    MANIFEST_NAME_RE = re.compile(r"<name>\s*([^<]{1,60}?)\s*</name>", re.I)
+    MANIFEST_AUTHOR_RE = re.compile(r"<author[^>]*>\s*([^<]{1,80}?)\s*</author>", re.I)
+    # A PHP version file: a define('FOO_VERSION', '2.3.1'), a class constant
+    # (const MAJOR_VERSION = 5) or a static (static $RELEASE = '4.6.4', the VirtueMart way).
+    VERSION_DEFINE_RE = re.compile(r"define\s*\(\s*['\"][A-Z0-9_]*VERSION['\"]\s*,\s*['\"]([0-9][^'\"]*)['\"]")
+    VERSION_MEMBER_RE = re.compile(
+        r"(?:const\s+[A-Z_]*|\$)((?:[A-Za-z][A-Za-z0-9_]*VERSION[A-Za-z0-9_]*)|RELEASE|MAJOR|MINOR|PATCH)"
+        r"\s*=\s*['\"]([0-9][^'\"]*)['\"]")
+    # The signature the Joomla core puts on every extension it ships. Normalised: lower case,
+    # no '!' and single spaces. Third parties are NOT matched by substring on purpose - the
+    # vendor of Akeeba calls itself "JoomlaWorks", and "joomla" inside that name must not
+    # turn a shop backup tool into core.
+    CORE_AUTHORS = {"joomla", "joomla project", "joomla core analytics team"}
 
     @staticmethod
     def _manifest_name_version(xf):
@@ -1493,14 +1676,64 @@ class App(object):
             return None, None
         if "<install" not in t and "<extension" not in t:
             return None, None
-        m = re.search(r"<name>\s*([^<]{1,40}?)\s*</name>", t, re.I)
-        v = re.search(r"<version>\s*([0-9][^<\s]{0,24})\s*</version>", t, re.I)
+        m = App.MANIFEST_NAME_RE.search(t)
+        v = App.MANIFEST_VERSION_RE.search(t)
         return (m.group(1).strip() if m else None), (v.group(1) if v else None)
 
+    @staticmethod
+    def _manifest_author(xf):
+        """The <author> a manifest claims, normalised for CORE_AUTHORS; '' when there is none."""
+        try:
+            t = xf.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            return ""
+        m = App.MANIFEST_AUTHOR_RE.search(t)
+        return re.sub(r"\s+", " ", (m.group(1) if m else "").strip().lower().replace("!", ""))
+
+    @staticmethod
+    def version_of(text):
+        """A version string out of a PHP version file, or None. Covers both styles in the wild:
+        define('_VERSION', '3.4.5') and the Joomla-style members (public const MAJOR_VERSION = 5;
+        static $RELEASE = '4.6.4'). The members are tried in order, so MAJOR_VERSION of a
+        Joomla-style file wins over a $RELEASE-like string in a subclass."""
+        m = App.VERSION_DEFINE_RE.search(text)
+        if m:
+            return m.group(1)
+        for member, value in App.VERSION_MEMBER_RE.findall(text):
+            if value.count(".") >= 1:
+                return value
+        return None
+
+    def is_core_extension(self, author, version, rel, baseline, site_version):
+        """Whether an extension folder is part of the Joomla core - which decides whether its
+        files are inside the official Full_Package a baseline can be downloaded for.
+
+        Three readings of the site itself: the manifest is signed by the Joomla Project; the
+        extension version is in the core's release series (Akeeba's 10.4.0 against Joomla 5.4.10
+        is not, so a third-party version number is never mistaken for the core's); or the same
+        relative path exists in the loaded clean baseline, which is the authoritative answer.
+        """
+        if author in self.CORE_AUTHORS:
+            return True
+        if version and site_version:
+            series = ".".join(site_version.split(".")[:2])
+            if series and (version == site_version or version.startswith(series + ".")):
+                return True
+        if baseline is not None and rel:
+            try:
+                if (baseline / rel).is_dir():
+                    return True
+            except OSError:
+                pass
+        return False
+
     def _detect_engines(self):
-        """What the site is made of: the Joomla core version plus third-party extensions
-        that publish their version (install manifest <version>, or a VERSION define in
-        version.php - like VirtueMart). These are the originals one can download freely."""
+        """What the site is made of: the Joomla core version plus the third-party extensions
+        that publish a version (an install manifest <version>, or a version file). These are the
+        components whose originals can be downloaded and compared hash by hash - which is
+        exactly why they must not be hidden: VirtueMart is a shop, and a shop is where a
+        backdoor pays. The old list capped at twelve entries and was filled with core
+        extensions first, so on a real site the third-party ones never appeared at all."""
         out = []
         site_s = self.s("site_dir").strip()
         site = Path(site_s).expanduser() if site_s else None
@@ -1509,48 +1742,120 @@ class App(object):
         jv = self._joomla_version(site)
         if jv:
             out.append({"name": "Joomla", "version": jv})
+        baseline_s = self.s("baseline_dir").strip()
+        baseline = Path(baseline_s).expanduser() if baseline_s else None
+        if baseline is not None and not baseline.is_dir():
+            baseline = None
         seen = set((e["name"].lower(), e["version"]) for e in out)
-        for sub in ("administrator/components", "components", "modules"):
+        for sub in self.EXTENSION_DIRS:
             base = site / sub
             if not base.is_dir():
                 continue
             try:
-                kids = sorted(base.iterdir())
+                # a plugin sits one level deeper: plugins/<group>/<plugin>/
+                queue = [(d, 0) for d in sorted(p for p in base.iterdir() if p.is_dir())]
             except OSError:
                 continue
-            for d in kids:
-                if not d.is_dir() or d.name.lower() in self.ENGINE_SKIP_DIRS:
+            while queue:
+                d, depth = queue.pop(0)
+                if d.name.lower() in self.ENGINE_SKIP_DIRS:
                     continue
+                if depth == 0 and sub.endswith("plugins"):
+                    try:
+                        queue += [(k, 1) for k in sorted(p for p in d.iterdir() if p.is_dir())]
+                    except OSError:
+                        pass
                 name = ver = None
+                manifests = []
                 try:
                     manifests = sorted(d.glob("*.xml"))
                 except OSError:
-                    manifests = []
+                    pass
+                author = ""
                 for xf in manifests[:4]:
                     nm, vv = self._manifest_name_version(xf)
                     if vv:
                         name, ver = nm or d.name, vv
+                        author = self._manifest_author(xf)
                         break
-                if ver is None and d.name.lower().startswith("com_"):
+                if ver is None:
                     try:
-                        t = (d / "version.php").read_text(encoding="utf-8", errors="ignore")
-                        m = re.search(r"define\s*\(\s*['\"][A-Z0-9_]*VERSION['\"]\s*,\s*['\"]([0-9][^'\"]*)['\"]", t)
-                        if m:
-                            name, ver = d.name, m.group(1)
+                        ver = self.version_of((d / "version.php").read_text(encoding="utf-8", errors="ignore"))
                     except OSError:
-                        pass
+                        ver = None
+                    if ver:
+                        name = d.name
                 if not ver:
                     continue
-                if jv and ver == jv:
-                    continue          # a bundled core extension, not a separate downloadable engine
-                nm = self.ENGINE_NAME_MAP.get((name or d.name).lower(), name or d.name)
-                key = (nm.lower(), ver)
+                rel = ""
+                try:
+                    rel = d.relative_to(site).as_posix()
+                except ValueError:
+                    pass
+                if self.is_core_extension(author, ver, rel, baseline, jv):
+                    continue
+                key = ((name or d.name).lower(), ver)
                 if key in seen:
                     continue
                 seen.add(key)
-                out.append({"name": nm, "version": ver})
-                if len(out) >= 12:
-                    return out
+                out.append({"name": name or d.name, "version": ver, "folder": rel,
+                            "slug": self._slug_of(Path(rel).name) if rel else self._slug_of(name or d.name),
+                            "core": False, "loaded": False})
+        for e in out:
+            e.setdefault("core", False)
+            e.setdefault("loaded", e["name"] == "Joomla")
+            e.setdefault("folder", "")
+        self._mark_loaded_engines(out)
+        return out
+
+    def _mark_loaded_engines(self, engines):
+        """Flag the engines whose clean originals are already on disk, so the Engines tab can
+        say 'original loaded' instead of offering a second download of the same thing."""
+        loaded = []
+        bdir = self.s("baseline_dir").strip()
+        if bdir:
+            bv = self.baseline_version()
+            if bv:
+                loaded.append(("joomla", [bv]))
+        for c in self._component_baseline_dirs():
+            loaded.append((c["slug"], c["versions"]))
+        for e in engines:
+            keys = {self._slug_of(e["name"])}
+            if e["folder"]:
+                keys.add(self._slug_of(Path(e["folder"]).name))
+            for slug, versions in loaded:
+                if e["version"] in versions and any(slug == k or slug in k or k in slug
+                                                    for k in keys if k):
+                    e["loaded"] = True
+                    break
+
+    @staticmethod
+    def _slug_of(text):
+        """com_virtuemart, VIRTUEMART and virtuemart-4.6.4 all name the same component.
+
+        The type prefix is kept: mod_cart and com_cart are different things, and the slug ends up
+        as the name of the cache folder. Matching two slugs is therefore done by containment, not
+        by equality (see _mark_loaded_engines).
+        """
+        return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
+
+    def _component_baseline_dirs(self):
+        """Clean component folders already downloaded into the baselines cache: Joomla named
+        them <slug>_<version> (akeeba_8.10.4), the component fetcher names them <slug>-<version>
+        (virtuemart-4.6.4), so both spellings are read."""
+        out = []
+        base = Path(self._baselines_dir())
+        try:
+            kids = sorted(p for p in base.iterdir() if p.is_dir())
+        except OSError:
+            return out
+        for d in kids:
+            slug, _, ver = d.name.replace("_", "-").rpartition("-")
+            if not slug or not re.match(r"^\d", ver or ""):
+                continue
+            jv = self._joomla_version(d) if (d / "libraries").is_dir() else None
+            out.append({"slug": self._slug_of(slug), "dir": str(d), "name": d.name,
+                        "versions": [ver] + ([jv] if jv and jv != ver else [])})
         return out
 
     def _refresh_engines(self):
@@ -2215,8 +2520,22 @@ class App(object):
         self.idle_text = "Done in %s" % fmt_duration(elapsed) if (not stopped and valid and code in (0, 2)) else ""
         self.status = msg
         self.log_add("\n" + msg + "\n")
-        self.load_findings()
-        self.load_audit()
+        if self.scan_of_another_site():
+            # The site folder was switched while this scan ran: it examined the folder that was
+            # set when it started. Showing its findings under another site is the exact mix-up
+            # this program must never produce, so the report stays out of the interface.
+            self.log_add("The scan finished, but it belongs to %s while the site folder now points to %s. "
+                         "Its report was not loaded into the results of another site; press Start to scan "
+                         "the current folder.\n" % (self.scanned_site, self.s("site_dir")))
+            with self.lock:
+                self.report_files = {}
+                self.audit = {"available": False, "vulnerabilities": [], "integrity": {},
+                              "inventory": {}, "notes": [], "source": ""}
+                self.audit_version += 1
+                self.findings_version += 1
+        else:
+            self.load_findings()
+            self.load_audit()
         integ = (self.audit.get("integrity") or {})
         vulns = self.audit.get("vulnerabilities") or []
         if integ.get("checked"):
@@ -2293,16 +2612,46 @@ class App(object):
             return
         folder_raw = job.get("baseline_folder") or ""
         ver = job.get("baseline_version") or ""
+        label = job.get("baseline_label") or ("Joomla %s" % ver)
+        key = job.get("baseline_key") or ("joomla", ver)
         if code != 0 or not folder_raw or not Path(folder_raw).is_dir():
             self.status = "The baseline download finished with an error (code %s), see the log." % code
             self.notify("error", "Baseline",
-                        "The clean Joomla baseline was not fetched. See the log for details.")
+                        "The clean %s baseline was not fetched. See the log for details." % label)
             return
-        self.update_settings({"baseline_dir": folder_raw})
+        if key[0] == "joomla":
+            self.update_settings({"baseline_dir": folder_raw})
+        else:
+            # a component's clean folder goes to the list of extra baseline folders: the scanner
+            # then hashes-compare that component's files too, and an altered shop file stops
+            # being just "unknown" - it is reported as differing from the official one.
+            have = [p.strip() for p in str(self.s("component_baselines") or "").split(self.BASELINE_LIST_SEP)
+                    if p.strip()]
+            if folder_raw not in have:
+                have.append(folder_raw)
+            self.update_settings({"component_baselines": self.BASELINE_LIST_SEP.join(have)})
+        self._discard_download_leftovers(Path(folder_raw))
         threading.Thread(target=self._refresh_engines, daemon=True).start()
-        msg = "Baseline ready: the clean Joomla %s folder was set automatically: %s" % (ver, folder_raw)
+        msg = "Baseline ready: the clean %s folder was set automatically: %s" % (label, folder_raw)
         self.status = msg
         self.log_add("\n" + msg + "\n")
+
+    @staticmethod
+    def _discard_download_leftovers(folder):
+        """Delete the archive and the half-written pieces a fetch leaves in the cache folder.
+
+        The fetched tree is already verified by the fetcher, and a scan reads only folders, so
+        the .zip is pure weight. It is deliberately left on disk when the fetch did not succeed:
+        a .part file is the evidence of where the download stopped.
+        """
+        parent = folder.parent
+        stem = folder.name
+        for cand in (parent / (stem + ".zip"), parent / (stem + ".zip.part")):
+            try:
+                if cand.is_file():
+                    cand.unlink()
+            except OSError:
+                pass
 
     def _finish_signatures(self, code, stopped, kind):
         label = "Signature update" if kind == "signatures" else "Signature rollback"
@@ -2585,11 +2934,17 @@ class Handler(BaseHTTPRequestHandler):
     def _route_post(self, app, path, body):
         ids = body.get("ids") or []
         if path == "/api/settings":
+            before_site = app.s("site_dir")
             before = (app.s("site_dir"), app.s("baseline_dir"))
+            running = app.job is not None
             app.update_settings(body.get("settings") or {})
             if (app.s("site_dir"), app.s("baseline_dir")) != before:
                 threading.Thread(target=app._refresh_engines, daemon=True).start()
-            return {"ok": True}
+            # update_settings already dropped the previous site's results (or refused to, while a
+            # job is running); the answer only tells the page which of the two it should say.
+            moved = bool(before_site) and not app.same_folder(before_site, app.s("site_dir"))
+            return {"ok": True, "site_changed": bool(moved and not running),
+                    "site_pending_apply": bool(moved and running)}
         if path == "/api/preflight":
             return app.preflight()
         if path == "/api/scan/start":
@@ -2611,7 +2966,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/baseline/detect":
             return app.baseline_detect()
         if path == "/api/baseline/fetch":
-            return app.baseline_fetch(str(body.get("version") or ""))
+            return app.baseline_fetch(str(body.get("version") or ""), str(body.get("slug") or ""))
         if path == "/api/signatures/update":
             return app.signatures_update()
         if path == "/api/signatures/rollback":
@@ -3632,6 +3987,7 @@ function toggleTheme() { setTheme(effectiveTheme() === 'dark' ? 'light' : 'dark'
 
 // ────────────────────────────────────────────── settings form
 const PATHS = [['scanner_path', 'Scanner script', 'file'], ['site_dir', 'Site folder', 'dir'], ['baseline_dir', 'Clean Joomla (optional)', 'dir'],
+  ['component_baselines', 'Clean component folders (optional)', 'dir'],
   ['whitelist_path', 'Whitelist (optional)', 'file'], ['csv_path', 'CSV report', 'save'], ['xlsx_path', 'XLSX report (optional)', 'save'],
   ['json_path', 'JSON report (optional)', 'save']];
 const OPTS = [['max_size', 'File size, MB'], ['max_matches', 'Max findings/level'], ['min_score', 'Minimum score'],
@@ -3689,20 +4045,37 @@ function readSettings() {
   return out;
 }
 function onSettingChanged() { clearTimeout(S.saveTimer); S.saveTimer = setTimeout(saveSettings, 500); }
-async function saveSettings() { clearTimeout(S.saveTimer); S.saveTimer = null; try { await api('/api/settings', {settings: readSettings()}); S.settings = readSettings(); setBusy(S.job); } catch (e) { showErr(e); } }
-async function fetchBaseline(autoScan) {
+async function saveSettings() {
+  clearTimeout(S.saveTimer); S.saveTimer = null;
+  try {
+    const r = await api('/api/settings', {settings: readSettings()});
+    S.settings = readSettings(); setBusy(S.job);
+    // The app keeps one report folder for every site, so switching the folder is not a cosmetic
+    // edit: say out loud what happened to the findings that are no longer on screen.
+    if (r && r.site_changed) toast('The site folder changed: the results of the previous site were cleared from the interface. Run a scan of the new folder.', 'warn');
+    if (r && r.site_pending_apply) toast('A job is running: the new site folder takes effect after it finishes, and the running scan keeps its own results.', 'warn');
+  } catch (e) { showErr(e); }
+}
+async function fetchBaseline(autoScan, slug, name, version) {
   try {
     await saveSettings();
     const d = await api('/api/baseline/detect', {});
-    const yes = await confirmDlg('Download the clean Joomla ' + d.version + ' baseline?',
-      'The site looks like Joomla ' + d.version + '.\n\n' +
-      'The tool will download the official Full_Package from the joomla/joomla-cms GitHub releases over HTTPS, verify it, and unpack it into the joomla-baselines folder of your Scan Backdoors data folder (~/.scan_backdoors, or $SBD_DATA_DIR). When it finishes, the Clean Joomla folder setting is filled in automatically.\n\n' +
-      'This is the only part of the app that reaches the internet, and only after this confirmation.',
+    const comp = slug ? (d.components || []).filter((c) => c.slug === slug)[0] : null;
+    if (slug && comp && comp.loaded) { toast('The clean ' + comp.name + ' ' + comp.version + ' folder is already loaded.', 'ok'); return; }
+    const what = slug ? ((name || (comp && comp.name) || slug) + ' ' + (version || (comp && comp.version)))
+                      : ('Joomla ' + d.version);
+    const detail = slug
+      ? ('The tool will ask the official download server of ' + what + ' for its package, over HTTPS, and unpack it into the joomla-baselines folder of your Scan Backdoors data folder (~/.scan_backdoors, or $SBD_DATA_DIR). The address is fixed in component_baseline.py and the vendor has to be listed there: a component whose publisher is not in that table is refused, and nothing is downloaded. The version inside the downloaded package is checked against ' + (version || (comp && comp.version)) + ' before the scan is allowed to use the files as originals.\n\n'
+         + 'VirtueMart is GPL software published by its own team at dev.virtuemart.net; it has no GitHub releases and the vendor publishes no checksum, which is why the version inside the package is verified here instead.')
+      : ('The site looks like Joomla ' + d.version + '.\n\n'
+         + 'The tool will download the official Full_Package from the joomla/joomla-cms GitHub releases over HTTPS, verify it, and unpack it into the joomla-baselines folder of your Scan Backdoors data folder (~/.scan_backdoors, or $SBD_DATA_DIR). When it finishes, the Clean Joomla folder setting is filled in automatically.');
+    const yes = await confirmDlg('Download the clean ' + what + ' baseline?',
+      detail + '\n\nThis is the only part of the app that reaches the internet, and only after this confirmation.',
       'Download');
     if (!yes) return;
-    const r = await api('/api/baseline/fetch', {version: d.version});
-    if (autoScan) S.autoScanBaseline = true;
-    toast('Downloading the Joomla ' + r.version + ' baseline - progress in the Log tab.', 'ok');
+    const r = await api('/api/baseline/fetch', slug ? {slug: slug, version: version || ''} : {version: d.version});
+    if (autoScan && !slug) S.autoScanBaseline = true;
+    toast('Downloading the ' + what + ' baseline - progress in the Log tab.', 'ok');
   } catch (e) { msgDlg('Baseline', e.message, 'error'); }
 }
 
@@ -4051,21 +4424,33 @@ function paintEngines(st) {
   } else {
     let rows = '';
     list.forEach((e) => {
+      const core = e.name === 'Joomla';
       let org;
-      if (e.name !== 'Joomla') org = '<span class="engNo" title="third-party originals are not downloaded by the app">not downloaded</span>';
-      else if (base.dir && base.match) org = '<span class="engYes">\u2713 loaded</span><div class="engDir">' + esc(base.dir) + '</div>';
-      else if (base.dir) org = '<span class="engBad">\u2717 folder holds ' + esc(base.version || 'an unrecognized Joomla version') + '</span><div class="engDir">' + esc(base.dir) + '</div>';
-      else org = '<span class="engNo">not downloaded</span>';
-      rows += '<tr><td class="engName">' + esc(e.name) + '</td><td class="engVer">' + esc(e.version) + '</td><td>' + org + '</td></tr>';
+      if (core) {
+        if (base.dir && base.match) org = '<span class="engYes">\u2713 loaded</span><div class="engDir">' + esc(base.dir) + '</div>';
+        else if (base.dir) org = '<span class="engBad">\u2717 folder holds ' + esc(base.version || 'an unrecognized Joomla version') + '</span><div class="engDir">' + esc(base.dir) + '</div>';
+        else org = '<span class="engNo">not downloaded</span>';
+      } else {
+        org = e.loaded ? '<span class="engYes">\u2713 loaded</span>' : '<span class="engNo">not downloaded</span>';
+      }
+      // A shop component belongs on this list as much as the core does: its files are the ones
+      // a visitor can reach, and "not downloaded" describes our cache, never the file itself.
+      const get = (!core && e.slug && !e.loaded)
+        ? '<button class="btn" data-slug="' + esc(e.slug) + '" data-name="' + esc(e.name) + '" data-ver="' + esc(e.version) + '">Fetch</button>'
+        : '';
+      rows += '<tr><td class="engName">' + esc(e.name) + (e.folder ? '<div class="engDir">' + esc(e.folder) + '</div>' : '')
+            + '</td><td class="engVer">' + esc(e.version) + '</td><td>' + org + '</td><td>' + get + '</td></tr>';
     });
-    const bar = '<div class="engBar"><span>The originals below are downloaded freely from the publishers; the app can fetch the Joomla core.</span>'
-      + (base.joomla ? '<button class="btn" id="engFetch">Fetch Joomla ' + esc(base.joomla) + ' baseline</button>' : '') + '</div>';
-    html = bar + '<table class="engTbl"><tr><th>Engine</th><th>Version</th><th>Original</th></tr>' + rows + '</table>';
+    const bar = '<div class="engBar"><span>Everything the site states a version for is listed. The Joomla core is fetched from the joomla/joomla-cms GitHub releases, a component from its own publisher; the loaded folders are what the scan compares file hashes against.</span>'
+      + (base.joomla && !base.match ? '<button class="btn" id="engFetch">Fetch Joomla ' + esc(base.joomla) + ' baseline</button>' : '') + '</div>';
+    html = bar + '<table class="engTbl"><tr><th>Engine</th><th>Version</th><th>Original</th><th></th></tr>' + rows + '</table>';
   }
   html += signaturesCard(sg);
   $('eng').innerHTML = html;
   const fb = $('engFetch');
   if (fb) fb.addEventListener('click', () => fetchBaseline(false));
+  document.querySelectorAll('#eng button[data-slug]').forEach((b) => b.addEventListener('click',
+    () => fetchBaseline(false, b.dataset.slug, b.dataset.name, b.dataset.ver)));
   const ub = $('sigUpdate');
   if (ub) ub.addEventListener('click', updateSignatures);
   const rb = $('sigRollback');

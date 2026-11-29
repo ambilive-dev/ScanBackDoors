@@ -63,6 +63,12 @@ which is one reason the publication channel is still closed by default
   the official project sites, on request, into the operator's data folder. Those
   distributions are GPL; this project neither contains them nor mirrors them, and the
   comparison works on hashes computed locally.
+- The **clean files of a third-party component** (`component_baseline.py`) arrive the same way:
+  fetched from that component's own publisher into the operator's cache when the operator asks,
+  never shipped or mirrored by this project. The one source configured today is **VirtueMart**,
+  which is GPL (its own files state `GNU/GPL, see LICENSE.php`) and whose team publishes no
+  checksums for its packages - so the manifest `component_baseline.py` writes states that the
+  digests in it were measured here rather than presenting them as the publisher's.
 - A **known-clean allowlist** is generated on the operator's own site by
   `tools/build_allowlist.py`. Its content is whatever that site contains, so it is
   the operator's data and the operator's licence problem; nothing is committed.

@@ -2,12 +2,35 @@
 
 # Scan Backdoors
 
-A scanner for backdoors, web shells and malicious code on Joomla/PHP sites, with a mass-cleanup tool and a browser-based GUI.
+A scanner for backdoors, web shells and malicious code on **Joomla and WordPress** sites (and on
+any other PHP code), with a mass-cleanup tool and a browser-based GUI.
 Only Python 3.6+ is required, nothing needs to be installed (no Tk, no pip). No data ever leaves your machine: the tool only reads the folder you point it at and writes reports you ask for.
+
+## Which CMS it understands
+
+Joomla and WordPress are both first-class targets, and each has its own way of answering the same
+question «is this file the publisher's own?» — both paths were measured on unmodified installs of
+each CMS, see [Checking a change](#checking-a-change).
+
+| | Joomla | WordPress |
+|---|---|---|
+| What is recognised | the exact core version (`--inventory`: version and installed extensions) | the core version, plugins, mu-plugins, themes (`--inventory`) |
+| Comparison with the publisher's own files | `--baseline-dir` with a clean distribution of the same version, downloadable and verified by [`joomla_baseline.py`](#getting-a-clean-joomla-baseline-joomla_baselinepy) — and, for the third-party components the core folder says nothing about, `--component-baseline` with the component's own official package from [`component_baseline.py`](#getting-the-official-files-of-a-component-component_baselinepy) | `--check-integrity --online`, which asks `api.wordpress.org` for the official checksums of that exact version |
+| Known vulnerabilities | `--audit-cve` (the local database, then `api.wpvulndb.com` with `--online`) | the same |
+| Rules tuned per CMS | the `hash_equals()`-against-request-data tell fires | it is switched off here, where that shape is the ordinary nonce check (`wp_verify_nonce`); the taint and name/location rules still run |
+
+The signature engine itself is not CMS-specific: PHP, JS, HTML, `.htaccess` and config files are
+read the same way anywhere, so a mixed site, a Laravel app or a folder of loose PHP is scanned
+just as well as a stock installation. What differs is only how a file can be *proven* clean, and
+that is why a Joomla site is compared with a folder while WordPress core is compared with the
+checksums its own publisher publishes. A Joomla site is really several folders: the core, and each
+extension the owner installed — and the files of a shop component such as VirtueMart are published
+by other people, in another place, under another version, which is what
+[`component_baseline.py`](#getting-the-official-files-of-a-component-component_baselinepy) is for.
 
 | Component | Version | What it is |
 |---|---|---|
-| `src/scan_backdoors.py` | 3.4 | The scanner: signatures, baseline diff against a clean Joomla, multi-processing, CSV/JSON/XLSX reports |
+| `src/scan_backdoors.py` | 3.4 | The scanner: signatures, baseline diff against a clean Joomla and WordPress core integrity, multi-processing, CSV/JSON/XLSX reports |
 | `src/scan_backdoors_gui.py` | 3.4 | Browser-based GUI: a local web server on 127.0.0.1 plus one page (scan, findings, quarantine, mass cleanup) |
 | `src/clean_malware.py` | 3.4 | Mass cleanup of known malware families, with quarantine and core-file restore from a clean distribution |
 | `src/updater.py` | 3.4 | Signature updates: safe install, activation and rollback of YARA rule packages (HTTPS, pinned hashes, nothing is ever executed) |
@@ -62,7 +85,8 @@ Everything the tools keep between runs lives in ONE folder: **`$SBD_DATA_DIR`**,
 ```
 <data>/yarac/                the compiled .yarac rule cache (scanner --yara-cache)
 <data>/whitelist.txt         the file the GUI's "Add to whitelist" appends to (until you pick another one)
-<data>/joomla-baselines/     baselines downloaded by joomla_baseline.py (also the GUI's *Fetch baseline*)
+<data>/joomla-baselines/     baselines downloaded by joomla_baseline.py (also the GUI's *Fetch baseline*),
+                             and the component references written by component_baseline.py
 <data>/signatures/           installed rule releases + ACTIVE + manifest.json + sources.json (updater.py)
 <data>/logs/updater.log      what the updater did (rotating, secrets masked)
 ```
@@ -130,10 +154,23 @@ The page remembers the last state (log, results) while the server runs, so you c
 
 ### First run in the GUI
 
-1. **Settings** tab: choose the *Site folder* (optionally a *Clean Joomla* folder, a *Whitelist* and the report paths). No clean copy of the same version at hand? The *Fetch baseline* button next to the *Clean Joomla (optional)* field detects the site's Joomla version from its own files, asks you to confirm (`Download the clean Joomla x.y.z baseline?`), downloads the official Full_Package from the `joomla/joomla-cms` GitHub releases over HTTPS with progress in the Log tab, and fills the field in automatically. This is the only part of the app that reaches the internet, and only after that confirmation. The tab is a centered two-column grid of five cards — *1. Scan scope & targets* (paths), *2. Heuristic scoring & flags* (thresholds, exclusions, flags), *3. Mass cleanup* (mode, family, core-file restore), *4. AI review (local model)* (endpoint, model, flags) and *5. CMS audit* (inventory, WordPress core integrity, known vulnerabilities, and the separate tick that allows the two audit services to be asked) — with a *Go to run →* button in the header. **Browse…** opens a file chooser that lists the folders of the machine where the server runs.
-2. **Run and results** tab: press *Start scan*. Before the scan starts the GUI checks that the loaded *Clean Joomla* folder matches the site's detected Joomla version; on a mismatch (or when no baseline is set) it offers to fetch the matching baseline first - the scan then resumes automatically when the download finishes - or to scan without originals with your consent (core files are then judged by heuristics only, and the Log says so). The footer shows what the site runs: the detected Joomla version plus third-party engines that publish their version (VirtueMart and similar extensions whose originals are freely downloadable). The Details/Log panel has a third tab, **Engines**, listing every detected engine with its version and an original-loaded mark for the Joomla core (✓ loaded, ✗ the Clean Joomla folder holds another version, or not downloaded, with the folder path) and a *Fetch baseline* shortcut; the same tab shows the installed YARA signature package (active release, rule count, verified/not verified, update date) with *Update signatures* and *Roll back to the previous package* buttons - both run `updater.py` as a background job after a confirmation, and a scan then uses the installed rules automatically. A baseline downloaded through the GUI makes the next scan faster: the scanner reuses the sha256 manifest `joomla_baseline.py` wrote at download time instead of re-hashing the baseline tree. The tab is built around the results table in a self-contained, dark-first theme (light mode available; both persisted per browser, `prefers-color-scheme` honoured, no external fonts or CDNs): a slim top bar with the embedded logo, the icon-bearing Settings / Run and results tabs, a connection badge, a round dark/light sun/moon pill and the *Quit server* button; below it a run row (Start/Stop, progress bar, status line with files done, elapsed, estimated remaining time and the file currently processed, *AI review* with a threats/errors counter next to it, a *Remove false positives* button, *Candidates* with a count of the signature groups it offers and a *Reports* menu); a two-row toolbar — live level chips (All / High / Medium / Low with colored per-level counts, computed by the backend from the query + AI-filtered base), a search box (press `/`), an AI verdict filter and a Reset button on the first row, the actions row (Show file / Quarantine / Delete from disk / Mass cleanup / Select all, each with a line icon) on the second; and, in its own scroll region with a sticky table header, a table that is almost the whole tab. On wide screens (at least 1100 px) the table takes two thirds of the tab and the Details/Log panel sits in the right column (one third, resizable by dragging the gutter) instead of underneath the table; the fold button is hidden there, because the panel no longer collapses vertically. On narrower screens the layout is the classic stacked one: table on top, panel below it. Click a column header to sort (Score sorts descending by default).
+1. **Settings** tab: choose the *Site folder* (optionally a *Clean Joomla* folder, a *Whitelist* and the report paths). No clean copy of the same version at hand? The *Fetch baseline* button next to the *Clean Joomla (optional)* field detects the site's Joomla version from its own files, asks you to confirm (`Download the clean Joomla x.y.z baseline?`), downloads the official Full_Package from the `joomla/joomla-cms` GitHub releases over HTTPS with progress in the Log tab, and fills the field in automatically. Nothing here reaches the internet on its own: this button is one of the few places the app can, alongside the component originals on the *Engines* tab, the two audit services behind their own tick in section 5, and the optional AI-review endpoint — and each of them only after you asked. The tab is a centered two-column grid of five cards — *1. Scan scope & targets* (paths), *2. Heuristic scoring & flags* (thresholds, exclusions, flags), *3. Mass cleanup* (mode, family, core-file restore), *4. AI review (local model)* (endpoint, model, flags) and *5. CMS audit* (inventory, WordPress core integrity, known vulnerabilities, and the separate tick that allows the two audit services to be asked) — with a *Go to run →* button in the header. **Browse…** opens a file chooser that lists the folders of the machine where the server runs.
+2. **Run and results** tab: press *Start scan*. Before the scan starts the GUI checks that the loaded *Clean Joomla* folder matches the site's detected Joomla version; on a mismatch (or when no baseline is set) it offers to fetch the matching baseline first - the scan then resumes automatically when the download finishes - or to scan without originals with your consent (core files are then judged by heuristics only, and the Log says so). The footer shows what the site runs: the detected Joomla version plus third-party engines that publish their version (VirtueMart and similar extensions whose originals are freely downloadable). The Details/Log panel has a third tab, **Engines**, listing every detected engine with its version and an original-loaded mark for the Joomla core (✓ loaded, ✗ the Clean Joomla folder holds another version, or not downloaded, with the folder path) and a *Fetch baseline* shortcut; the extensions listed under it carry their own *Fetch* button when
+their publisher is known (Joomla's own extensions are not listed — their files are in the core
+package), and what that downloads joins *Settings → Clean component folders*, which the next scan
+passes as `--component-baseline`; the same tab shows the installed YARA signature package (active release, rule count, verified/not verified, update date) with *Update signatures* and *Roll back to the previous package* buttons - both run `updater.py` as a background job after a confirmation, and a scan then uses the installed rules automatically. A baseline downloaded through the GUI makes the next scan faster: the scanner reuses the sha256 manifest `joomla_baseline.py` wrote at download time instead of re-hashing the baseline tree. The tab is built around the results table in a self-contained, dark-first theme (light mode available; both persisted per browser, `prefers-color-scheme` honoured, no external fonts or CDNs): a slim top bar with the embedded logo, the icon-bearing Settings / Run and results tabs, a connection badge, a round dark/light sun/moon pill and the *Quit server* button; below it a run row (Start/Stop, progress bar, status line with files done, elapsed, estimated remaining time and the file currently processed, *AI review* with a threats/errors counter next to it, a *Remove false positives* button, *Candidates* with a count of the signature groups it offers and a *Reports* menu); a two-row toolbar — live level chips (All / High / Medium / Low with colored per-level counts, computed by the backend from the query + AI-filtered base), a search box (press `/`), an AI verdict filter and a Reset button on the first row, the actions row (Show file / Quarantine / Delete from disk / Mass cleanup / Select all, each with a line icon) on the second; and, in its own scroll region with a sticky table header, a table that is almost the whole tab. On wide screens (at least 1100 px) the table takes two thirds of the tab and the Details/Log panel sits in the right column (one third, resizable by dragging the gutter) instead of underneath the table; the fold button is hidden there, because the panel no longer collapses vertically. On narrower screens the layout is the classic stacked one: table on top, panel below it. Click a column header to sort (Score sorts descending by default).
 3. Select rows (click, Ctrl/Shift+click, Ctrl+A, or the leading checkboxes — the header checkbox selects or clears all visible rows) and the Details/Log panel — below the table on narrow screens, in the right column on wide screens — shows the selected finding: the full file path with a Copy button, the SHA-256 digest and the signature rule as cards, an AI heuristic verdict box with the badge and the comment, and the source snippet in a scrollable panel (the AI column in the table itself is colored text — ⚠ threat / ✓ false positive — and the verdict box is tinted to match; the level column uses solid rose/amber/slate badges). Switch between the **Details** and **Log** tabs; drag the gutter to resize the panel, double-click the gutter or the fold button to collapse it. Use *Show file*, *Quarantine*, *Delete from disk* (or the Delete key) or the right-click menu (copy path, copy SHA-256, add to whitelist). *Mass cleanup* handles the known malware families across the whole site: it first shows a plan and asks for confirmation. The level chips and the search/AI filters combine — the chip counts stay live and reflect the current query and AI filter.
 4. Open the reports (CSV/XLSX/JSON) with the *Reports* menu (*Open reports folder* for the folder, then *Open CSV/XLSX/JSON* to open a report, or the *Download CSV/XLSX/JSON* anchors to save one through the browser).
+
+**Changing the *Site folder* clears the results of the site you were looking at.** Results, AI
+verdicts and the audit panel all answer from one report file, and a report does not belong to a
+different site: as soon as another folder is applied, the findings on screen are dropped and the
+report of the previous site stops being offered as this site's report. Nothing on disk is deleted —
+the reports of the first scan stay exactly where they were, only what the interface shows changes.
+The check works in both directions: after a restart, a report lying in the reports folder whose
+`Scanned folder` names another site is not loaded into the table either. And while a scan runs, a
+changed folder is only remembered, not applied — the report of a finished scan belongs to the folder
+it started on, so it is not shown as if it described the new one.
 
 Settings are saved automatically in `~/.scan_backdoors_gui.json` (the same file the older desktop version used). The command-line options are described below.
 
@@ -257,9 +294,11 @@ python3 scan_backdoors.py . --max-matches 20
 | `--whitelist FILE` | A file with exclusions (format below). |
 | `--audit-whitelisted` | Do not skip files matched by a path/folder/mask whitelist entry: scan them and report `[CRITICAL]` hits only. A path-based entry normally keeps the file's content out of the scan entirely; this flag is for whitelisted folders (say, a vendor directory) that must stay quiet for everything except a real web shell. Off by default. |
 | `--baseline-dir FOLDER` | A folder with a **clean** Joomla of the same version (where `index.php` lives). Files that match by SHA-256 are skipped as clean. Modified and extra files in `libraries/`, `includes/`, `administrator/includes/` and in the root are flagged. |
+| `--component-baseline FOLDER` | Repeatable. A folder holding the **official files of one third-party component** of the exact version the site runs — what [`component_baseline.py`](#getting-the-official-files-of-a-component-component_baselinepy) downloads. The paths the component installs to are taken from its manifest, its files are compared by SHA-256 with the vendor's bytes, and a file that differs is reported as *differs from the official file of the component* instead of being left to heuristics. A folder whose manifest names another component is refused by name rather than guessed at. |
 
 ```bash
 python3 scan_backdoors.py /home/user/site --baseline-dir /tmp/Joomla_5.1.0
+python3 scan_backdoors.py /home/user/site --component-baseline ~/.scan_backdoors/joomla-baselines/virtuemart-4.6.4
 python3 scan_backdoors.py /home/user/site --whitelist whitelist.txt
 ```
 
@@ -521,6 +560,76 @@ downloads the official Joomla 3.9.27 Full_Package from the `joomla/joomla-cms` G
 | `--keep-archive` | keep the downloaded zip |
 
 The scanner uses the manifest directly: with `--baseline-dir` pointing at a downloaded folder it reuses the recorded hashes instead of re-hashing thousands of files (files missing from the manifest are hashed on the spot, so a hand-edited baseline can never make a modified core file look clean). A re-run verifies the cached baseline offline (no network) and re-downloads only if a file changed. The resulting folder is accepted by both `scan_backdoors.py --baseline-dir` and `clean_malware.py --replace-core --baseline-dir`. The tool talks to `api.github.com` and GitHub's download CDN over HTTPS only: a download URL taken from the release API must point at those hosts, a truncated download (fewer bytes than `Content-Length`) and a corrupted archive are reported as a clear error, never left behind as a partial baseline.
+
+---
+
+## Getting the official files of a component (`component_baseline.py`)
+
+```
+python3 component_baseline.py VirtueMart 4.6.4
+```
+
+A clean Joomla folder says nothing about a shop: `com_virtuemart` ships its own files, with its own
+version, from its own server. This tool fetches the official package of one named component so the
+scanner can compare the files that component installed with the bytes its publisher ships:
+
+* the version asked for is the version the site reports (the *Engines* tab of the GUI, or
+  `--inventory`), because a reference of another version is worse than none;
+* the package is looked up on the publisher's own list of releases over HTTPS, on a host the
+  program was given on purpose (for VirtueMart: `dev.virtuemart.net`, whose published list names
+  `com_virtuemart.4.6.4.11226_package_or_extract.zip`); the vendor page is read as untrusted input,
+  so only an https link to a named host ending in `.zip` and carrying the version in its file name
+  is taken — and the file has to be *named for the extension*, since the same list also carries the
+  family's hotfixes and templates (`HOTFIX_com_virtuemart_patcher_4.8.10.zip`,
+  `vmadmin_4.6.0.11214.zip`), which would make every version look ambiguous. Of what is left the
+  plainest name is tried first, and what the downloaded archive really installs is read from its
+  manifest before any of its files is hashed: an archive that turns out to be a sibling extension
+  is refused, not used. The host's `robots.txt` is consulted before anything is fetched;
+* when the package is a Joomla *package* — one archive holding six others, which is how VirtueMart
+  really ships — the wrapper is taken apart by its own manifest and the archive that installs
+  `com_virtuemart` is kept. The sibling archives are arranged the way the installer moves them
+  (VirtueMart keeps its modules under `modulesBE/`), not the way they sit on a site, so hashing
+  them would record paths that exist nowhere;
+* the version stated inside the package must be the requested one, or the tool refuses and explains
+  what a mismatched reference costs;
+* the files are unpacked to `<data>/joomla-baselines/virtuemart-4.6.4/` and their PHP files hashed
+  into `virtuemart-4.6.4.baseline.json`, which also records the paths the extension installs to.
+  The VirtueMart team publishes no digests for this package, so the manifest states in so many
+  words that the digests were measured here, rather than dressing them up as an official value.
+
+| flag | meaning |
+|---|---|
+| `--out DIR` | cache directory (default: the same `joomla-baselines` folder as the Joomla core baselines) |
+| `--force` | fetch again even when the cache already holds that version |
+| `--keep-archive` | keep the downloaded zip next to the unpacked tree (it is deleted otherwise) |
+| `--archive-url URL --archive-sha256 DIGEST` | use a package you chose yourself; the digest is required, because whatever is handed over becomes the reference the site is judged against |
+| `--page-url URL` | read the list of releases from another address you name (a mirror); the package link itself is still checked against the named hosts |
+| `--allow-version-mismatch` | keep a package that states another version, after a warning printed above the result |
+
+Then hand the folder to the scanner, once per component:
+
+```bash
+python3 scan_backdoors.py /home/user/site --baseline-dir /tmp/Joomla_5.4.10 \
+    --component-baseline ~/.scan_backdoors/joomla-baselines/virtuemart-4.6.4
+```
+
+Measured on a copy of a live Joomla 5.4.10 shop running VirtueMart 4.6.4: **603** of its
+`com_virtuemart` files matched the vendor's bytes and were skipped by name
+(`Component files : 603 (skipped as identical to the official component files)`), with no file
+wrongly reported as differing. The same scan without the reference flags 2779 files, 42 of them
+under `com_virtuemart`; with it — 2747, none of those 42. Those files had been judged by
+heuristics alone, which is the difference between a shop's own `vmcrypt.php` being a lead and being
+an answer.
+
+In the GUI the same reference is one click: the **Engines** tab lists every extension the site
+reports — with its name, version, install folder and an original-loaded mark — and puts a
+*Fetch baseline* button beside each one whose publisher is known; the fetched folder joins
+*Settings → Clean component folders* and the next scan uses it.
+
+The publishers this program knows are named in the program, not discovered at run time:
+`COMPONENT_SOURCES` in [`src/component_baseline.py`](src/component_baseline.py) holds VirtueMart
+(GPL, published by the VirtueMart team). Asking for any other component prints the list of what is
+known and downloads nothing — a baseline invented from a search result is not a baseline.
 
 ---
 

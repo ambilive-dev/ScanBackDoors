@@ -11,6 +11,7 @@ to change the code or explain why it behaves the way it does.
 | `src/scan_backdoors_gui.py` | a local HTTP server + one HTML page; it starts the scanner as a child process | a workstation |
 | `src/clean_malware.py` | mass cleanup: quarantine, restore from manifest, replace modified core files | a shell, after the scan |
 | `src/joomla_baseline.py` | fetches a clean Joomla distribution for `--baseline-dir` | the operator's machine, on request |
+| `src/component_baseline.py` | fetches the official package of one third-party component for `--component-baseline`; also the library of download/digest helpers the line above provides | the operator's machine, on request |
 | `src/updater.py` | installs and activates rule packages atomically, with rollback and signature policy | the operator's machine, on request |
 | `src/version.py` | the bundle version and `MIN_SCANNER`, written once | - |
 | `engines/` | the pluggable detection side: `base_engine` (the interface and the constants the scanner must agree with), `yara_engine`, `yara_check` (the rule linter), and the Sprint 3 audit engines `versions`, `inventory`, `cms_api`, `integrity_wp`, `vuln_engine` | in-process, and `yara_check` as a subprocess |
@@ -79,11 +80,15 @@ package's own metadata. Consequences you can find in the code:
 * the scanner never writes into a scanned tree (`tests/test_golden_scan.py` compares
   the tree's hashes before and after a scan, and `tests/test_pipeline_core.py` does the
   same for `--self-test`);
-* outbound network calls exist in exactly two places (`joomla_baseline.py`,
+* outbound network calls exist in exactly three places (`joomla_baseline.py`,
+  `component_baseline.py` - which imports the first and so inherits its guards - and
   `cms_api.py`), each behind an explicit user action, each to an allowlisted host, each
   re-checking the URL after every redirect, each with a size cap and a cache. The
   scanner's default run makes no request at all - `tests/test_audit_cli.py` proves it
-  by replacing `socket.socket` with a trap.
+  by replacing `socket.socket` with a trap. `component_baseline.py` is the one of the
+  three that also reads a third-party *page*: it parses it as untrusted input, takes from
+  it nothing but an https `.zip` link on a named host, and obeys that host's `robots.txt`
+  before the first byte of the package is fetched.
 
 Where state lives: everything the tools keep between runs is in **one data folder**
 (`$SBD_DATA_DIR`, else `~/.scan_backdoors`): the rule releases and `sources.json`, the
