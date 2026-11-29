@@ -5,6 +5,17 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **The `meta` schema in the specification was struck, not implemented (documentation
+   only, no behaviour change).** TZ v2 §6.3 promised six mandatory `meta` fields on every
+   rule, a linter (`tools/check_rules.py`) to demand them, and the rule "confidence below
+   `medium` cannot exceed MEDIUM". The engine has always read only `severity` and `score`
+   from `meta`; and `confidence` in this project is a property of a *verdict* (did the
+   version get read?), so promoting it to a property of a *rule* would move the weight of a
+   finding from the signature into a questionnaire attached to it. The owner chose to strike
+   the section rather than pick a half-version (`docs/ACCEPTANCE_TZ_v2.md` §8.5–§8.6): the
+   linter is not written, the six fields stay optional metadata the engine does not read,
+   and no rule that compiles today became illegal. A maintainer who wants their own pack
+   disciplined may hang a linter on it; the public contract no longer promises one.
 - **The local vulnerability database grew a `covers` field: schema 2 → 3.** A database
    that never held Joomla and a Joomla site that happens to be clean used to print the
    same thing, because "which CMSes does this file judge?" lived only in the file's own
