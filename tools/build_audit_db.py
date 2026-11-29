@@ -14,6 +14,10 @@ Actions, each only when asked for:
                         component detail behind them, and the CISA
                         KEV catalog JSON. Resumable: an existing cache file is not
                         re-fetched (--refresh).
+    --fetch-kev         the CISA KEV catalog alone (its own host, its own CC0 licence,
+                        and the only source of this contour that needs neither the bulk
+                        key nor money - which is why it has its own action: declining the
+                        key must not silently cost the `kev` flag).
     --fetch-joomla      the Joomla VEL feed alone (its own host, its own licence
                         question). One GET, stored as data.
     --joomla-worksheet  the cached feed -> a tab-separated file for a human: the feed
@@ -171,6 +175,40 @@ def make_clients(cache_dir=None):
     return wpv, kev
 
 
+def fetch_kev(workdir, kev_url=KEV_URL_DEFAULT, refresh=False, clients=None,
+              apikey="", say=print):
+    """The CISA KEV catalog alone - the one source of this contour that asks for
+    neither a key nor money.
+
+    It has its own action (`--fetch-kev`) because the owner declined the WPVulnerability
+    bulk key on 2026-11-29 (OPEN_QUESTIONS #16), and until then KEV could only be
+    refreshed inside `--fetch`, which refuses to start without that key: a refusal to
+    buy one thing had silently cut off a second thing that never asked for anything.
+    """
+    paths = cache_paths(workdir)
+    if not os.path.isdir(workdir):
+        os.makedirs(workdir)
+    kev = (clients or make_clients())[1]
+    failures = []
+    fetched = skipped = 0
+    try:
+        if refresh or not os.path.isfile(paths["kev"]):
+            payload = kev.get_json(kev_url, "CISA KEV")
+            if apikey and apikey in json.dumps(payload, ensure_ascii=False):
+                raise cms_api.AuditError("CISA KEV: the answer echoes the api key - "
+                                         "refusing to write it to disk")
+            tmp = paths["kev"] + ".part"
+            with io.open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, ensure_ascii=False)
+            os.replace(tmp, paths["kev"])
+            fetched += 1
+        else:
+            skipped += 1
+    except cms_api.AuditError as exc:
+        failures.append("kev: %s" % str(exc)[:200])
+    return fetched, skipped, failures
+
+
 def fetch_workdir(workdir, apikey, since=0, limit=0, sleep=0.15, refresh=False,
                   kev_url=KEV_URL_DEFAULT, clients=None, say=print):
     """Fill the cache; returns (fetched, skipped, failures). Never raises on a
@@ -249,15 +287,11 @@ def fetch_workdir(workdir, apikey, since=0, limit=0, sleep=0.15, refresh=False,
             except cms_api.AuditError as exc:
                 failures.append("%s %s: %s" % (kind, name, str(exc)[:200]))
             time.sleep(sleep)
-    try:
-        if refresh or not os.path.isfile(paths["kev"]):
-            payload = kev.get_json(kev_url, "CISA KEV")
-            save(paths["kev"], payload, "kev")
-            fetched += 1
-        else:
-            skipped += 1
-    except cms_api.AuditError as exc:
-        failures.append("kev: %s" % str(exc)[:200])
+    k_fetched, k_skipped, k_failures = fetch_kev(
+        workdir, kev_url=kev_url, refresh=refresh, clients=(wpv, kev), apikey=apikey)
+    fetched += k_fetched
+    skipped += k_skipped
+    failures.extend(k_failures)
     say("fetched %d, reused %d, failed %d" % (fetched, skipped, len(failures)))
     for line in failures[:20]:
         say("  FAILED: %s" % line)
@@ -759,6 +793,10 @@ def build_parser():
     ap.add_argument("--fetch", action="store_true",
                     help="do the network part: bulk indexes, every detail answer, KEV "
                          "(resumable - an existing cache file is reused)")
+    ap.add_argument("--fetch-kev", action="store_true",
+                    help="refresh ONLY the CISA KEV catalog: the one source of this "
+                         "contour that needs neither the bulk key nor money, so "
+                         "declining that key must not cost the `kev` flag")
     ap.add_argument("--fetch-joomla", action="store_true",
                     help="the other network action: Joomla's VEL feed alone (its own "
                          "host, its own licence question - see OPEN_QUESTIONS #12)")
@@ -801,10 +839,11 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    if not (args.fetch or args.build or args.fetch_joomla
+    if not (args.fetch or args.fetch_kev or args.build or args.fetch_joomla
             or args.joomla_worksheet or args.import_joomla):
-        print("Choose an action: --fetch, --fetch-joomla, --joomla-worksheet FILE, "
-              "--import-joomla FILE, --build (or several, in that order).")
+        print("Choose an action: --fetch, --fetch-kev, --fetch-joomla, "
+              "--joomla-worksheet FILE, --import-joomla FILE, --build "
+              "(or several, in that order).")
         return 1
     if not os.path.isdir(args.workdir):
         os.makedirs(args.workdir)
@@ -817,6 +856,15 @@ def main(argv=None):
                 args.workdir, apikey, since=args.since, limit=args.limit,
                 sleep=args.sleep, refresh=args.refresh, kev_url=args.kev_url)
             if failures:
+                part = 3
+        if args.fetch_kev:
+            k_fetched, k_skipped, k_failures = fetch_kev(
+                args.workdir, kev_url=args.kev_url, refresh=args.refresh)
+            print("kev: fetched %d, reused %d, failed %d"
+                  % (k_fetched, k_skipped, len(k_failures)))
+            for line in k_failures[:20]:
+                print("  FAILED: %s" % line)
+            if k_failures:
                 part = 3
         if args.fetch_joomla:
             _f, _s, failures = joomla_fetch(args.workdir, refresh=args.refresh)

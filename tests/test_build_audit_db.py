@@ -710,6 +710,103 @@ class JoomlaBuildTest(JoomlaTestCase):
         self.assertFalse(os.path.exists(out))
 
 
+class KevOnlyTest(unittest.TestCase):
+    """`--fetch-kev` - the source that asks for neither a key nor money.
+
+    The owner declined the WPVulnerability bulk key (OPEN_QUESTIONS #16) on 2026-11-29,
+    and until then KEV lived inside `--fetch`, which refuses to start without that key.
+    These tests hold the repaired property: CISA's catalog refreshes with no key in the
+    environment, and refreshing it sends exactly one request, to cisa.gov.
+    """
+
+    def _kev(self, routes):
+        op = FakeOpener(routes)
+        client = cms_api.AuditClient(budget=None, opener=op,
+                                     allowed_hosts=set(cms_api.ALLOWED_HOSTS) | {"www.cisa.gov"})
+        return op, client
+
+    def test_the_catalog_refreshes_with_no_key_at_all(self):
+        env = os.environ.pop(bd.APIKEY_ENV, None)
+        wd = tempfile.mkdtemp(prefix="sbd-audit-kev-")
+        try:
+            op, kev = self._kev({bd.KEV_URL_DEFAULT: KEV_FIXTURE})
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                fetched, skipped, failures = bd.fetch_kev(wd, clients=(None, kev))
+            self.assertEqual(failures, [])
+            self.assertEqual((fetched, skipped), (1, 0))
+            with io.open(bd.cache_paths(wd)["kev"], encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)["catalogVersion"], "2026.11.27")
+            self.assertEqual(op.calls, [bd.KEV_URL_DEFAULT],
+                             "refreshing KEV must not touch the keyed service: that is "
+                             "the whole point of its own action")
+        finally:
+            if env is not None:
+                os.environ[bd.APIKEY_ENV] = env
+            shutil.rmtree(wd, ignore_errors=True)
+
+    def test_a_cached_catalog_is_reused_until_asked_again(self):
+        wd = tempfile.mkdtemp(prefix="sbd-audit-kev-")
+        try:
+            op1, kev1 = self._kev({bd.KEV_URL_DEFAULT: KEV_FIXTURE})
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                bd.fetch_kev(wd, clients=(None, kev1))                   # writes it
+                fetched, skipped, _ = bd.fetch_kev(wd, clients=(None, kev1))
+                self.assertEqual((fetched, skipped), (0, 1), "resumable by default")
+            self.assertEqual(len(op1.calls), 1, "the second call was answered from disk")
+            # A FRESH client: the audit client also caches answers in memory, and what
+            # --refresh has to defeat is the file on disk, not that cache.
+            op2, kev2 = self._kev({bd.KEV_URL_DEFAULT: KEV_FIXTURE})
+            with redirect_stdout(buf):
+                fetched, _s, _f = bd.fetch_kev(wd, refresh=True, clients=(None, kev2))
+            self.assertEqual(fetched, 1, "--refresh must actually re-fetch")
+            self.assertEqual(len(op2.calls), 1)
+        finally:
+            shutil.rmtree(wd, ignore_errors=True)
+
+    def test_a_failed_catalog_is_a_failure_and_writes_nothing(self):
+        wd = tempfile.mkdtemp(prefix="sbd-audit-kev-")
+        try:
+            op, kev = self._kev({bd.KEV_URL_DEFAULT: 503})
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                _f, _s, failures = bd.fetch_kev(wd, clients=(None, kev))
+            self.assertEqual(len(failures), 1)
+            self.assertFalse(os.path.isfile(bd.cache_paths(wd)["kev"]),
+                             "a half-written catalog is worse than a stale one: the "
+                             "engine would read it as 'nothing is exploited'")
+        finally:
+            shutil.rmtree(wd, ignore_errors=True)
+
+    def test_the_action_is_dispatched_without_reading_the_key(self):
+        """main() must not route this action through the keyed path."""
+        env = os.environ.pop(bd.APIKEY_ENV, None)
+        wd = tempfile.mkdtemp(prefix="sbd-audit-kev-")
+        seen = {}
+
+        def fake_fetch_kev(workdir, kev_url=bd.KEV_URL_DEFAULT, refresh=False, **kw):
+            seen["workdir"] = workdir
+            seen["refresh"] = refresh
+            return 1, 0, []
+
+        real = bd.fetch_kev
+        try:
+            bd.fetch_kev = fake_fetch_kev
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = bd.main(["--workdir", wd, "--fetch-kev"])
+        finally:
+            bd.fetch_kev = real
+            if env is not None:
+                os.environ[bd.APIKEY_ENV] = env
+            shutil.rmtree(wd, ignore_errors=True)
+        self.assertEqual(rc, 0, buf.getvalue())
+        self.assertEqual(seen.get("workdir"), wd)
+        self.assertNotIn("api key", buf.getvalue(),
+                         "the KEV action has no business asking for the bulk key")
+
+
 class CliGuardTest(unittest.TestCase):
     def test_no_action_is_a_usage_error(self):
         buf = io.StringIO()

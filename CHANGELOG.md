@@ -5,6 +5,16 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **`--fetch-kev`: the free source stopped paying for the expensive one's absence.**
+   The CISA KEV catalog is CC0, needs no key and costs nothing, but it could only be
+   refreshed inside `--fetch`, which refuses to start without the WPVulnerability bulk
+   key - so the decision to decline that key had silently cut off a second source that
+   never asked for anything. KEV now has its own action: one file in the cache, resumable,
+   exit 3 when the feed fails, and the WPV path still pulls KEV along so the familiar
+   one-command build is unchanged. Four tests (`KevOnlyTest`): the refresh works with no
+   key in the environment at all, it sends exactly one request and that request is to
+   cisa.gov, a cached catalog is reused until `--refresh`, a refused feed writes no
+   half-file, and the action never reads `WPV_APIKEY`.
 - **A second benchmark record, on Linux: `benchmarks/reference/py311-wsl2-docker-php10k.json`.**
    Until now the +30 % of TZ §9.3 rested on one file from one Windows desktop. The new
    record scanned the *same* corpus (seed 20261128, 10 000 files, 192 224 177 bytes),
