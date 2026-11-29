@@ -65,7 +65,7 @@ BUNDLE_PATHS = [
     "THIRD_PARTY_LICENSES.md",     # what is not ours, and where each fact was read
     "requirements-optional.txt",   # README tells a user to install this for YARA
     "start.bat",                   # the Windows double-click entry point
-    "assets",                      # the icon and the emblem the GUI shows
+    "assets",                      # the icon and the emblem the GUI shows, and the README screenshot
     "data",                        # data/whitelist-known-clean.txt, the ready whitelist
     "engines",                     # the scanner does not start without this package
     "src",                         # the five tools and version.py

@@ -5,6 +5,15 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **The READMEs show what a scan actually looks like.** `assets/gui-run-and-results.png` is a
+   screenshot of the GUI on a real Joomla 4.4.14 site (core plus third-party components): 892
+   findings, 0 HIGH, 0 MEDIUM, the details panel open on `layouts/joomla/form/field/calendar.php`
+   with its SHA-256, the rule that fired and the line of code, and the AI column empty because that
+   scan ran without AI review. It is published because the ordinary shape of a result is a long LOW
+   tail on files that are mostly legitimate, and a README that only ever showed three red HIGH rows
+   would sell the tool short. The image lives in `assets/` - the directory the release bundle takes
+   wholesale - so the shipped README's link resolves offline, and both READMEs describe the picture
+   in words, which is also what makes the section readable without loading 126 KB of PNG.
 - **The corpus gate ran on a runner for the first time, and it found a bug in this repository, not
    in the scanner.** `tools/fetch_clean_corpus.py` listed `objects.githubusercontent.com` as the
    host github.com redirects a release asset to — a name from documentation. The live answer for
@@ -17,7 +26,11 @@ release is a tag with that number.
    names a case-insensitive or space-trimming filesystem would fold (3 783 / 218 / 9 826 entries,
    zero collisions, zero names either OS would trim), so the manifest's file counts mean the same
    thing on Linux and on Windows and the gate's "the corpus moved" refusal cannot fire on a
-   filesystem accident. Reasoning in `docs/ACCEPTANCE_TZ_v2.md` §8.8.
+   filesystem accident. The job then ran green end to end (`ae32cc5`, run 46295901551), and the
+   report from the Ubuntu runner matched the budget recorded on Windows field for field — same
+   visited and flagged counts, same level totals, same signature buckets, same five HIGH files —
+   so the gate checks the same corpus on a machine that never measured it. Reasoning in
+   `docs/ACCEPTANCE_TZ_v2.md` §8.8.
 - **The §7.4 hash channel exists, and it is a lookup, not a feed.** `tools/fetch_malwarebazaar.py`
    asks abuse.ch MalwareBazaar about SHA-256 digests the scanner already found: one
    `query=get_info&hash=…` POST per digest to the one allowlisted host, answers kept in

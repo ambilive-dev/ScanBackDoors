@@ -16,13 +16,30 @@ The components are one product and carry one version, written once in
 [`src/version.py`](src/version.py). `--version` on any of them prints the same number, so
 `scan_backdoors_gui.py --version` tells you which release you are actually running.
 
+## What a scan looks like
+
+![The Run and results tab of the GUI: 892 findings on a Joomla 4.4.14 site, 0 HIGH and 0 MEDIUM, with the details panel open on layouts/joomla/form/field/calendar.php](assets/gui-run-and-results.png)
+
+A real scan of a Joomla 4.4.14 site (core plus third-party components), shown because it is the
+ordinary shape of a result rather than a highlight reel: 892 findings, of which **0 HIGH and 0
+MEDIUM** — every one of them a LOW heuristic hit. The selected row is
+`layouts/joomla/form/field/calendar.php`, a Joomla core template file caught by the rule *many
+blank lines before code*, and the details panel gives the three things a person needs to decide:
+the file's SHA-256, the rule that fired, and the source snippet (`$inputvalue = '';`). The AI
+column is `—` here, and the panel says why in as many words: *Not reviewed by the AI yet* — this
+scan was run without AI review. Running it is what fills that column; *Remove false positives* and
+*Candidates* are the way out of a tail like this one once there are verdicts to act on. The
+actions that change what is on disk — *Quarantine*, *Delete from disk*, *Mass cleanup* — sit in
+the toolbar under the filters and work on the checked rows, never on whatever the last click
+happened to highlight.
+
 ## Repository layout
 
 ```
 start.bat                     Windows launcher (double-click)
 src/                          the scripts (scanner, GUI, cleaner, updater) + version.py; they must stay in one folder
 engines/                      optional detection engines (YARA) + yara_check.py, the rule-set compile checker
-assets/                       logo PNG and the .ico for a desktop shortcut
+assets/                       logo PNG, the .ico for a desktop shortcut, and the screenshot above
 data/                         known-clean hash allowlist (see below)
 docs/                         Russian manual (docs/README_RU.md)
 tests/                        test suite: synthetic sites, planted samples, CI
