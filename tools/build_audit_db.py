@@ -8,8 +8,10 @@ file it writes is what ships afterwards. Standard library only, Python 3.6+.
 Actions, each only when asked for:
 
     --fetch             pull into a workdir cache: the WPVulnerability bulk indexes
-                        (/all/core|plugin|theme/<apikey>/ - the free bulk key is
-                        PERSONAL), every component detail behind them, and the CISA
+                        (/all/core|plugin|theme/<apikey>/ - the bulk key is PERSONAL
+                        and the project issues it to its sponsors, verified 2026-11-29
+                        against wpvulnerability.com/2022-10-04-api-update), every
+                        component detail behind them, and the CISA
                         KEV catalog JSON. Resumable: an existing cache file is not
                         re-fetched (--refresh).
     --fetch-joomla      the Joomla VEL feed alone (its own host, its own licence

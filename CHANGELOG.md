@@ -5,6 +5,18 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **A fact about WPVulnerability's bulk key, corrected against the source.** The
+   repository said the `/all/` key is free. It is not: the service's own announcement of
+   2022-10-04 states the key "will be offered to those who sponsor the project", and its
+   sponsorship page prices the package "Variable / Voluntary. From 1,200.00 € / annual".
+   There is no registration form anywhere (checked: the FAQ, the service's OpenAPI
+   document, and a content search of the site itself).
+   So a full `--fetch` of the offline audit database is a purchase decision, not a
+   setting - and README, `docs/README_RU.md`, `docs/OPEN_QUESTIONS.md` #16 and the
+   tool's own docstring now say that instead of implying a signup page exists. The public
+   per-component endpoints (`/plugin/{slug}/`, `/theme/`, `/core/`, infrastructure) need
+   no key at all: `--online` audits are unaffected, and a bogus key answers `403` with
+   `error: 1` (verified 2026-11-29).
 - **The release ritual became a command: `tools/make_release.py`.** Up to v3.4 the
    bundle zip and its `sha256sums.txt` were assembled by hand, which is exactly how a
    file README promises can lag the release it belongs to. The tool builds from a
