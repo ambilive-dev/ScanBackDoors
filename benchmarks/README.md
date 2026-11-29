@@ -63,14 +63,16 @@ does. The interpreter that runs the benchmark is the interpreter that runs the s
 
 ## The reference numbers
 
-`benchmarks/reference/` holds JSON records produced on the maintainer's machine.
-They are the "previous behaviour" a `--compare` should be pointed at; they are not
-a promise about your hardware. Regenerate them rather than editing them by hand —
-and keep the paths out of them by letting the tool write the file (it records the
-command with `<CORPUS>`/`<RULE-PACKAGE>` tokens instead of the folders of the machine).
+`benchmarks/reference/` holds the records a `--compare` should be pointed at. Each one
+is read against a run on the machine that made it, never against another record: they
+are not a promise about your hardware, and comparing their `files/s` with each other
+compares two different machines rather than two versions of the scanner. Regenerate
+them rather than editing them by hand — and keep the paths out of them by letting the
+tool write the file (it records the command with `<CORPUS>`/`<RULE-PACKAGE>` tokens
+instead of the folders of the machine).
 
-The first record, `py311-win32-php10k.json` (Python 3.11.9 on Windows, 10 000 generated
-PHP files / 183 MB, a 6-rule package, `--workers 0`):
+The first record, `py311-win32-php10k.json` (Python 3.11.9 on Windows 10, 16 CPUs,
+10 000 generated PHP files / 183 MB, a 6-rule package, `--workers 0` — 4 workers):
 
 | run | wall | files/s | peak RSS of the tree |
 |---|---|---|---|
@@ -80,8 +82,60 @@ PHP files / 183 MB, a 6-rule package, `--workers 0`):
 
 `cold / baseline = 0.91`, `warm / baseline = 0.91` — inside the +30 % budget, with room
 to spare: on this corpus the rule engine is not what makes a scan slow, and the 8 MB of
-extra resident memory is the compiled rules sitting in each worker. A future release that
-makes the ratio move is the reason this file exists.
+extra resident memory is the compiled rules sitting in each worker.
+
+The second, `py311-wsl2-docker-php10k.json` — the **same corpus** (same seed and
+density, the same 192 224 177 bytes over the same 10 000 files) on Linux: Python 3.11.18,
+glibc 2.41, kernel `6.6.114.1-microsoft-standard-WSL2`, inside a `python:3.11-slim`
+container under Docker Desktop with **2 vCPU and ~4 GB**. `--workers 0` therefore means
+2 workers, and the memory numbers come from `/proc` — `peak_rss_source: proc_tree`,
+where the Windows record says `psapi_tree`:
+
+| run | wall | files/s | peak RSS of the tree |
+|---|---|---|---|
+| baseline (no rule package) | 32.9 s | 304 | 88 MB |
+| rules, cold `.yarac` cache | 29.1 s | 344 | 132 MB |
+| rules, warm cache | 31.6 s | 316 | 87 MB |
+
+`cold / baseline = 0.88`, `warm / baseline = 0.96`.
+
+What this record is allowed to say, and what it is not. It is allowed to say that on a
+second machine, with a different memory sampler and half the workers, the rule package
+again costs nothing measurable on this corpus, and that the Linux branch of the sampler
+— `VmHWM`/`RssAnon` out of `/proc` rather than `psapi` — produces real numbers and not a
+`null`. It is not allowed to say "Linux is faster than Windows": 304 files/s in a 2-core
+container against 215 on a 16-core desktop is a comparison of containers with desktops,
+and the honest gap between 0.88 and 0.96 is 8 % of wall time on two busy cores, which is
+noise, not a cache effect. A Linux-vs-Windows statement needs a record from a real Linux
+box; nobody should make one from these two files.
+
+How the Linux record was produced, so that anyone with Docker can produce one on a
+bigger machine (nothing here is installed on the host, and the corpus stays inside the
+container):
+
+```bash
+docker pull python:3.11-slim            # 189 MB; `docker run` would pull it anyway
+mkdir -p ../sbd-bench-out/bench-rules
+docker run --rm -v "$PWD:/work" -v "$PWD/../sbd-bench-out:/out" -w /work python:3.11-slim bash -lc '
+  cd /out/bench-rules
+  for i in 1 2 3 4 5 6; do
+    printf "rule SbCiBench%s {\n  strings:\n    \$a = \"SBD_CI_MARKER_%s\" ascii wide\n  condition:\n    \$a\n}\n" "$i" "$i" > "ci$i.yar"
+  done
+  pip install --no-cache-dir yara-python==4.5.4      # manylinux wheel: no compiler needed
+  python benchmarks/bench_scan.py --files 10000 --yara-rules /out/bench-rules --out /out/record.json'
+```
+
+Two mounts: the repository read-write, and one folder outside it for the output - on the
+machine that made this record both were Windows paths and Docker Desktop translated them.
+
+The six rules are the ones CI generates: what matters is the count and that they never
+match the generated corpus, not their content. `--workers 0` and the default
+`--budget 1.30` are deliberate — a record is worth having only if it was judged by the
+budget it declares. And keep `--corpus` pointed at a path inside the Linux machine: the
+corpus above was built in `/tmp` of the container, while a `-v`-mounted Windows folder
+would have measured Docker's file sharing instead of the scanner.
+
+A future release that makes the ratio move is the reason these files exist.
 
 ## CI
 

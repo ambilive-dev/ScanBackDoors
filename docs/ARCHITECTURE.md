@@ -170,7 +170,11 @@ against the +30 % budget, files/second, and the peak memory of the whole process
 sampled from outside the child (`/proc` on Linux, `psapi` on Windows, `null` and an
 explanation elsewhere). Reference records live in `benchmarks/reference/`; a record from
 a different machine is a comparison across machines, and the JSON says which machine it
-came from.
+came from. There are two of them now - `py311-win32-php10k.json` (a 16-core Windows
+desktop, `psapi_tree`) and `py311-wsl2-docker-php10k.json` (Linux in a 2-vCPU Docker
+Desktop container on that same physical box, `proc_tree`) - and `benchmarks/README.md`
+spells out what that pair does and does not license: the ratio is the fact, `files/s`
+across records is not.
 
 ## CI
 

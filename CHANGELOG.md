@@ -5,6 +5,22 @@ version for all components; it is written once in `src/version.py` and a
 release is a tag with that number.
 
 ## Unreleased
+- **A second benchmark record, on Linux: `benchmarks/reference/py311-wsl2-docker-php10k.json`.**
+   Until now the +30 % of TZ §9.3 rested on one file from one Windows desktop. The new
+   record scanned the *same* corpus (seed 20261128, 10 000 files, 192 224 177 bytes),
+   with the same six-rule package and the default budget, on Python 3.11.18 / glibc 2.41 /
+   kernel `6.6.114.1-microsoft-standard-WSL2` inside a `python:3.11-slim` container under
+   Docker Desktop with 2 vCPU and ~4 GB: baseline 32.93 s, cold 29.09 s, warm 31.62 s, so
+   `cold/baseline = 0.8834` and `warm/baseline = 0.9602`, both inside the budget - and
+   `peak_rss_source: proc_tree`, which means the `/proc` branch of the memory sampler
+   (VmHWM/RssAnon, where the Windows record can only say `psapi_tree`) is now backed by
+   numbers instead of by reading the code. Stated as plainly as measured: this is a second
+   *operating system*, not a second *machine* - same cores, two of them - so the two
+   records' `files/s` are not comparable and nothing in the repository reads "Linux is
+   faster" out of them; a run on a real Linux box stays desirable and blocks nothing.
+   `benchmarks/README.md` gained the recipe (`docker run`, the CI rule package, the manylinux
+   wheel) and the sentence about why the corpus must live inside the Linux machine rather
+   than in a mounted Windows folder, where one would measure Docker's file sharing.
 - **The offline audit database stays self-service, as a decision rather than a gap.**
    The owner declined to buy the WPVulnerability bulk key (sponsor-issued, from
    1,200 €/year), so this repository ships the generator and no database, and holds no

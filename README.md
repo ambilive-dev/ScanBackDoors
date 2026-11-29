@@ -705,7 +705,9 @@ python benchmarks/bench_scan.py --files 10000 --yara-rules "$(python3 src/update
 
 It scans the same generated tree without and with the rule package and fails above the
 +30 % budget; [benchmarks/README.md](benchmarks/README.md) documents the record format and
-the reference records.
+the two reference records - `py311-win32-php10k.json` (a 16-core Windows desktop) and
+`py311-wsl2-docker-php10k.json` (Linux in a 2-vCPU Docker Desktop container) - together
+with what those two files may and may not be used to claim.
 
 CI (`.github/workflows/ci.yml`) runs the suite on Linux and Windows across supported
 Python versions, with the optional engine both present and absent; repeats the whole
@@ -716,6 +718,17 @@ benchmark. Actions are pinned to commit SHAs. There is no `schedule:` trigger - 
 workflow can be started by hand from the Actions tab (`workflow_dispatch`) - see
 [docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md) for why a cron is a decision rather
 than a default.
+
+**Pinned CI and Dependabot.** Every action in `.github/workflows/ci.yml` is pinned to a
+40-character commit with the version it is written next to as a comment, and the `floor`
+jobs' container images are pinned by digest - a test refuses anything else. So that a pin
+does not rot quietly (one comment already lied: `# v7.0.1` beside the v7.0.2 commit),
+`.github/dependabot.yml` opens one small pull request per bump: `github-actions`,
+`docker`, and `pip` **scoped to `requirements-dev.txt`**. `requirements-optional.txt` is
+deliberately not handed to a bot - it records the lowest versions promised to a user, and
+moving those is a decision, not an update. Reviewing one of these pull requests is one
+line: did the SHA **and** its `# v…` comment move together? If only the SHA moved, the
+comment lies and the pull request is wrong.
 
 ## Why no dependencies
 
